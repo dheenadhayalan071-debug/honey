@@ -130,7 +130,7 @@ export function Shell({ url, onChangeServer }: ShellProps) {
         {status === 'loading' && (
           <View style={styles.overlay} pointerEvents="none">
             <View style={styles.spinner}>
-              <ActivityIndicator color={colors.cyan} size="large" />
+              <ActivityIndicator color={colors.accent} size="large" />
             </View>
             <Text style={styles.overlayText}>Linking core…</Text>
           </View>
@@ -203,9 +203,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: colors.cyan,
+    backgroundColor: colors.accent,
   },
-  buttonText: { color: '#03222c', fontWeight: '800', letterSpacing: 1.5, fontSize: 12 },
+  buttonText: { color: '#1a1206', fontWeight: '800', letterSpacing: 1.5, fontSize: 12 },
   ghost: {
     paddingHorizontal: 18,
     paddingVertical: 12,

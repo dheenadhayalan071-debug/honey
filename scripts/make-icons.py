@@ -16,7 +16,9 @@ import os
 import struct
 import zlib
 
-OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web', 'public', 'icons')
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, 'web', 'public', 'icons')
+MOBILE = os.path.join(ROOT, 'mobile', 'assets')
 
 BG_IN = (0x14, 0x14, 0x16)
 BG_OUT = (0x08, 0x08, 0x0a)
@@ -138,6 +140,17 @@ def main():
         raw, s = render(size, scale, weight, detail)
         write_png(os.path.join(OUT, name), raw, s)
         print(f'wrote {name} ({size}x{size})')
+
+    # Expo shell: 1024 icons, and the adaptive one must clear the 66% safe circle
+    os.makedirs(MOBILE, exist_ok=True)
+    for name, scale, weight in (
+        ('icon.png', 1.0, 1.4),
+        ('adaptive-icon.png', 0.66, 1.6),
+        ('splash-icon.png', 0.9, 1.2),
+    ):
+        raw, s = render(1024, scale, weight, True)
+        write_png(os.path.join(MOBILE, name), raw, s)
+        print(f'wrote mobile {name} (1024x1024)')
 
 
 if __name__ == '__main__':
