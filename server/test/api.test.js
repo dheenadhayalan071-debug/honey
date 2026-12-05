@@ -186,3 +186,92 @@ test('jarvis proxy blocks non-allow-listed routes', async () => {
     assert.equal(res.status, 404);
   });
 });
+
+test('read-only OpenJarvis surfaces are proxied (info, agents, skills, channels)', async () => {
+  const upstream = http.createServer((req, res) => {
+    const payloads = {
+      '/v1/info': { model: 'qwen3:8b', agent: 'orchestrator', engine: 'ollama' },
+      '/v1/agents': { registered: [{ key: 'orchestrator', accepts_tools: true }], running: [] },
+      '/v1/skills': { skills: [{ name: 'arxiv' }, { name: 'code-explainer' }] },
+      '/v1/channels/status': { status: 'connected' },
+      '/v1/savings': { total_calls: 12, total_tokens: 4200, monthly_projection: { openai: 4.2 } },
+    };
+    const body = payloads[req.url];
+    if (!body) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const upstreamUrl = `http://127.0.0.1:${upstream.address().port}`;
+
+  try {
+    await withServer(async (url) => {
+      const headers = { 'X-OpenJarvis-Url': upstreamUrl };
+
+      const info = await (await fetch(`${url}/api/jarvis/v1/info`, { headers })).json();
+      assert.equal(info.engine, 'ollama');
+
+      const agents = await (await fetch(`${url}/api/jarvis/v1/agents`, { headers })).json();
+      assert.equal(agents.registered[0].key, 'orchestrator');
+
+      const skills = await (await fetch(`${url}/api/jarvis/v1/skills`, { headers })).json();
+      assert.equal(skills.skills.length, 2);
+
+      const channels = await (await fetch(`${url}/api/jarvis/v1/channels/status`, { headers })).json();
+      assert.equal(channels.status, 'connected');
+    });
+  } finally {
+    upstream.close();
+  }
+});
+
+test('mutating OpenJarvis routes are refused even though they exist upstream', async () => {
+  await withServer(async (url) => {
+    const spoof = { 'X-OpenJarvis-Url': 'http://127.0.0.1:9' };
+    for (const path of ['v1/agents', 'v1/managed-agents/x/run', 'v1/skills']) {
+      const res = await fetch(`${url}/api/jarvis/${path}`, { method: 'POST', headers: spoof, body: '{}' });
+      assert.equal(res.status, 404, `${path} should be blocked`);
+    }
+    const del = await fetch(`${url}/api/jarvis/v1/agents/abc`, { method: 'DELETE', headers: spoof });
+    assert.equal(del.status, 404);
+  });
+});
+
+test('deep research streams SSE frames through the proxy', async () => {
+  const upstream = http.createServer((req, res) => {
+    if (req.url !== '/api/research') {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ type: 'search_call', query: 'solid state batteries' })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'search_result', num_hits: 7, top_titles: ['A', 'B'] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'synthesis', text: 'Sulphide electrolytes ' })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'synthesis', text: 'are winning.' })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'done', sources: ['A', 'B'] })}\n\n`);
+    res.end();
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const upstreamUrl = `http://127.0.0.1:${upstream.address().port}`;
+
+  try {
+    await withServer(async (url) => {
+      const res = await fetch(`${url}/api/jarvis/api/research`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-OpenJarvis-Url': upstreamUrl },
+        body: JSON.stringify({ query: 'solid state batteries' }),
+      });
+      assert.equal(res.status, 200);
+      assert.match(res.headers.get('content-type') || '', /text\/event-stream/);
+      const raw = await res.text();
+      assert.match(raw, /search_call/);
+      assert.match(raw, /are winning/);
+      assert.match(raw, /"type":"done"/);
+    });
+  } finally {
+    upstream.close();
+  }
+});

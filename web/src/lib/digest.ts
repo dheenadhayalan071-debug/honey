@@ -6,6 +6,7 @@
    ========================================================================== */
 
 import type { BrainConfig } from './types';
+import { jarvisHeaders } from './openjarvis';
 
 export interface DigestSection {
   title?: string;
@@ -31,17 +32,8 @@ export interface Digest {
 
 const BASE = '/api/jarvis/api/digest';
 
-function headers(brain: BrainConfig, accessToken: string, json = false): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (json) out['Content-Type'] = 'application/json';
-  if (accessToken) out['X-Honey-Token'] = accessToken;
-  // When the phone owns the OpenJarvis credentials, relay them per request.
-  if (brain.provider === 'openjarvis') {
-    if (brain.baseUrl) out['X-OpenJarvis-Url'] = brain.baseUrl;
-    if (brain.apiKey) out['X-OpenJarvis-Key'] = brain.apiKey;
-  }
-  return out;
-}
+const headers = (brain: BrainConfig, accessToken: string, json = false) =>
+  jarvisHeaders({ brain, accessToken }, json);
 
 async function describeFailure(res: Response): Promise<string> {
   let detail = '';

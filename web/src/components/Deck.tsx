@@ -1,0 +1,373 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AGENTS, PRESETS, SKILL_COMMANDS, SKILL_SOURCES, agentSpec } from '../lib/agents';
+import {
+  type JarvisAgents,
+  type JarvisAuth,
+  type JarvisInfo,
+  type JarvisSavings,
+  fetchJarvisAgents,
+  fetchJarvisChannels,
+  fetchJarvisInfo,
+  fetchJarvisSavings,
+  fetchJarvisSkills,
+  isJarvisLinked,
+} from '../lib/openjarvis';
+import type { ServerConfig, Settings } from '../lib/types';
+import { CloseIcon, SearchIcon } from './Icons';
+
+interface DeckProps {
+  open: boolean;
+  onClose: () => void;
+  settings: Settings;
+  config: ServerConfig | null;
+  onResearch: (query: string) => void;
+  onBriefing: () => void;
+  onOpenSettings: () => void;
+}
+
+type Tab = 'system' | 'agents' | 'skills';
+
+type Load<T> = { state: 'idle' | 'loading' | 'ok' | 'error'; data?: T; error?: string };
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'system', label: 'System' },
+  { id: 'agents', label: 'Agents' },
+  { id: 'skills', label: 'Skills' },
+];
+
+export function Deck({ open, onClose, settings, config, onResearch, onBriefing, onOpenSettings }: DeckProps) {
+  const [tab, setTab] = useState<Tab>('system');
+  const [info, setInfo] = useState<Load<JarvisInfo>>({ state: 'idle' });
+  const [agents, setAgents] = useState<Load<JarvisAgents>>({ state: 'idle' });
+  const [skills, setSkills] = useState<Load<string[]>>({ state: 'idle' });
+  const [channels, setChannels] = useState<Load<string[]>>({ state: 'idle' });
+  const [savings, setSavings] = useState<Load<JarvisSavings>>({ state: 'idle' });
+  const [query, setQuery] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
+
+  const linked = isJarvisLinked(settings.brain, config);
+
+  const refresh = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const auth: JarvisAuth = { brain: settings.brain, accessToken: settings.accessToken };
+    const signal = controller.signal;
+
+    const settle = <T,>(set: (value: Load<T>) => void, work: Promise<T>) => {
+      set({ state: 'loading' });
+      work
+        .then((data) => !signal.aborted && set({ state: 'ok', data }))
+        .catch((error: any) => !signal.aborted && set({ state: 'error', error: error?.message || 'unreachable' }));
+    };
+
+    settle(setInfo, fetchJarvisInfo(auth, signal));
+    settle(setAgents, fetchJarvisAgents(auth, signal));
+    settle(setSkills, fetchJarvisSkills(auth, signal));
+    settle(setChannels, fetchJarvisChannels(auth, signal).then(toChannelNames));
+    settle(setSavings, fetchJarvisSavings(auth, signal));
+  }, [settings.brain, settings.accessToken]);
+
+  useEffect(() => {
+    if (!open) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      return;
+    }
+    if (linked) void refresh();
+  }, [open, linked, refresh]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const startResearch = () => {
+    const topic = query.trim();
+    if (!topic) return;
+    setQuery('');
+    onClose();
+    onResearch(topic);
+  };
+
+  const registered = agents.data?.registered || [];
+  const running = agents.data?.running || [];
+  const registeredKeys = new Set(registered.map((agent) => agent.key));
+
+  return createPortal(
+    <>
+      <div className="scrim" onClick={onClose} role="presentation" />
+      <div className="sheet deck" role="dialog" aria-modal="true" aria-label="OpenJarvis command deck">
+        <div className="sheet-grip">
+          <i />
+        </div>
+        <div className="sheet-head">
+          <h2>Command deck</h2>
+          <button className="icon-btn" onClick={onClose} aria-label="Close command deck">
+            <CloseIcon />
+          </button>
+        </div>
+
+        <div className="deck-tabs" role="tablist" aria-label="Deck sections">
+          {TABS.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === entry.id}
+              className={`deck-tab ${tab === entry.id ? 'active' : ''}`}
+              onClick={() => setTab(entry.id)}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="sheet-body">
+          {!linked && (
+            <div className="deck-note warn">
+              <strong>OpenJarvis not linked.</strong> The catalogue below is what the server exposes once connected.
+              <button type="button" className="link" onClick={onOpenSettings}>
+                Link a brain
+              </button>
+            </div>
+          )}
+
+          {/* -------------------------------------------------------- system */}
+          {tab === 'system' && (
+            <>
+              <section className="section">
+                <div className="section-title">Deep research</div>
+                <p className="hint" style={{ margin: 0 }}>
+                  Runs OpenJarvis's <code>deep_research</code> agent: search, read, synthesise with citations.
+                </p>
+                <div className="deck-input-row">
+                  <input
+                    className="deck-input"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') startResearch();
+                    }}
+                    placeholder="e.g. solid-state battery startups"
+                    aria-label="Research topic"
+                  />
+                  <button type="button" className="btn primary" onClick={startResearch} disabled={!query.trim() || !linked}>
+                    <SearchIcon size={16} /> Research
+                  </button>
+                </div>
+                {!linked && <p className="hint" style={{ margin: 0 }}>Research needs an OpenJarvis endpoint.</p>}
+              </section>
+
+              <section className="section">
+                <div className="section-title">Routines</div>
+                <div className="btn-row">
+                  <button type="button" className="btn" onClick={() => { onClose(); onBriefing(); }}>
+                    ☀ Morning briefing
+                  </button>
+                  <button type="button" className="btn" onClick={onOpenSettings}>
+                    Brain settings
+                  </button>
+                </div>
+              </section>
+
+              <section className="section">
+                <div className="section-title">Server</div>
+                {info.state === 'ok' ? (
+                  <div className="deck-rows">
+                    <Row label="Engine" value={info.data?.engine || 'unknown'} />
+                    <Row label="Model" value={info.data?.model || 'default'} />
+                    <Row label="Agent" value={info.data?.agent || 'simple (no agent)'} />
+                    <Row
+                      label="Channels"
+                      value={
+                        channels.state === 'ok'
+                          ? channels.data?.length
+                            ? channels.data.join(' · ')
+                            : 'none configured'
+                          : channels.state === 'error'
+                            ? channels.error || 'unavailable'
+                            : '…'
+                      }
+                    />
+                    <Row label="Registered agents" value={String(registered.length || AGENTS.length)} />
+                  </div>
+                ) : (
+                  <p className="hint" style={{ margin: 0 }}>
+                    {info.state === 'loading'
+                      ? 'Reading /v1/info…'
+                      : info.state === 'error'
+                        ? info.error || 'OpenJarvis unreachable.'
+                        : 'Not linked.'}
+                  </p>
+                )}
+              </section>
+
+              <section className="section">
+                <div className="section-title">Local-first savings</div>
+                {savings.state === 'ok' && savings.data ? (
+                  <div className="deck-rows">
+                    <Row label="Calls" value={String(savings.data.total_calls ?? 0)} />
+                    <Row label="Tokens" value={Number(savings.data.total_tokens ?? 0).toLocaleString()} />
+                    <Row label="Local cost" value="$0.00" />
+                    <Row label="Cloud equivalent / month" value={money(savings.data.monthly_projection)} />
+                  </div>
+                ) : (
+                  <p className="hint" style={{ margin: 0 }}>
+                    {savings.state === 'error'
+                      ? savings.error || 'Savings telemetry unavailable.'
+                      : savings.state === 'loading'
+                        ? 'Reading /v1/savings…'
+                        : 'Nothing measured yet.'}
+                  </p>
+                )}
+              </section>
+
+              <section className="section">
+                <div className="section-title">Presets</div>
+                <p className="hint" style={{ margin: 0 }}>
+                  On the host: <code>jarvis init --preset &lt;id&gt;</code>
+                </p>
+                <div className="deck-chips">
+                  {PRESETS.map((preset) => (
+                    <span key={preset.id} className="chip static" title={preset.label}>
+                      {preset.id}
+                    </span>
+                  ))}
+                </div>
+              </section>
+            </>
+          )}
+
+          {/* -------------------------------------------------------- agents */}
+          {tab === 'agents' && (
+            <>
+              <section className="section">
+                <div className="section-title">Built-in agents · {AGENTS.length}</div>
+                <div className="agent-list">
+                  {AGENTS.map((agent) => {
+                    const live = registeredKeys.has(agent.key);
+                    return (
+                      <div key={agent.key} className={`agent ${live ? 'live' : ''}`}>
+                        <div className="agent-top">
+                          <span className="agent-key">{agent.key}</span>
+                          <span className={`mode-badge ${agent.mode.toLowerCase()}`}>{agent.mode}</span>
+                          {live && <span className="agent-live">registered</span>}
+                        </div>
+                        <p className="agent-summary">{agent.summary}</p>
+                        <p className="agent-via">{agent.via}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="section">
+                <div className="section-title">Running now</div>
+                {running.length ? (
+                  <div className="deck-chips">
+                    {running.map((agent) => (
+                      <span key={agent.id} className="chip static">
+                        {agent.type || agentSpec(String(agent.type || ''))?.key || 'agent'} · {agent.status || 'running'}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="hint" style={{ margin: 0 }}>
+                    {agents.state === 'error'
+                      ? agents.error || 'Agent registry unreachable.'
+                      : linked
+                        ? 'No managed agents running. Start them on the host with the OpenJarvis CLI.'
+                        : 'Link a brain to see live agents.'}
+                  </p>
+                )}
+              </section>
+            </>
+          )}
+
+          {/* -------------------------------------------------------- skills */}
+          {tab === 'skills' && (
+            <>
+              <section className="section">
+                <div className="section-title">Installed on your server</div>
+                {skills.state === 'ok' ? (
+                  skills.data?.length ? (
+                    <div className="deck-chips">
+                      {skills.data.map((name) => (
+                        <span key={name} className="chip static">
+                          {name}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="hint" style={{ margin: 0 }}>
+                      No skills yet. Install one with <code>jarvis skill install hermes:arxiv</code>.
+                    </p>
+                  )
+                ) : (
+                  <p className="hint" style={{ margin: 0 }}>
+                    {skills.state === 'error' ? skills.error || 'Skill registry unreachable.' : 'Reading /v1/skills…'}
+                  </p>
+                )}
+              </section>
+
+              <section className="section">
+                <div className="section-title">Skill workflow</div>
+                <div className="cmd-list">
+                  {SKILL_COMMANDS.map((entry) => (
+                    <div key={entry.cmd} className="cmd">
+                      <code>{entry.cmd}</code>
+                      <span>{entry.what}</span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="section">
+                <div className="section-title">Sources</div>
+                <div className="deck-rows">
+                  {SKILL_SOURCES.map((source) => (
+                    <Row key={source.name} label={source.name} value={source.note} />
+                  ))}
+                </div>
+                <p className="hint" style={{ margin: 0 }}>
+                  Skills are managed on the host (<code>~/.openjarvis/skills/</code>); the HUD mirrors what is installed.
+                </p>
+              </section>
+            </>
+          )}
+        </div>
+      </div>
+    </>,
+    document.body,
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="deck-row">
+      <span className="deck-row-label">{label}</span>
+      <span className="deck-row-value">{value}</span>
+    </div>
+  );
+}
+
+function toChannelNames(data: { channels?: (string | { name?: string; id?: string })[] }): string[] {
+  return (data.channels || [])
+    .map((channel) => (typeof channel === 'string' ? channel : channel.name || channel.id || ''))
+    .filter(Boolean);
+}
+
+function money(projection?: Record<string, number>): string {
+  if (!projection) return 'n/a';
+  const total = Object.values(projection).reduce((sum, value) => sum + (Number(value) || 0), 0);
+  if (!total) return 'n/a';
+  return `$${total.toFixed(2)}`;
+}

@@ -2,13 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Boot } from './components/Boot';
 import { Composer } from './components/Composer';
 import { DigestPlayer, type DigestView } from './components/DigestPlayer';
-import { GearIcon, HexGlyph, SunriseIcon } from './components/Icons';
+import { Deck } from './components/Deck';
+import { GearIcon, GridIcon, HexGlyph, SunriseIcon } from './components/Icons';
 import { Reactor } from './components/Reactor';
 import { SettingsPanel } from './components/SettingsPanel';
 import { Transcript } from './components/Transcript';
 import { deleteHistory, fetchConfig, fetchHistory, streamChat } from './lib/api';
 import { buzz, cues, unlockAudio } from './lib/audio';
 import { digestToMessage, isBriefingIntent, loadDigest } from './lib/digest';
+import { extractResearchQuery } from './lib/openjarvis';
+import { streamResearch } from './lib/openjarvis';
 import { englishVoices, Speaker, speechSupported, synthSupported, VoiceLink } from './lib/speech';
 import { clearLog, hasBooted, loadLog, loadSettings, markBooted, saveLog, saveSettings, uid } from './lib/storage';
 import type { Action, HudState, Message, ServerConfig, Settings, Timer } from './lib/types';
@@ -26,6 +29,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [config, setConfig] = useState<ServerConfig | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deckOpen, setDeckOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [timers, setTimers] = useState<Timer[]>([]);
   const [now, setNow] = useState(Date.now());
@@ -69,13 +73,14 @@ export default function App() {
   }, [busy]);
 
   useEffect(() => {
-    settingsOpenRef.current = settingsOpen;
-    if (settingsOpen) {
+    const overlay = settingsOpen || deckOpen;
+    settingsOpenRef.current = overlay;
+    if (overlay) {
       voiceRef.current?.pause();
     } else {
       resumeWakeRef.current();
     }
-  }, [settingsOpen]);
+  }, [settingsOpen, deckOpen]);
 
   useEffect(() => {
     saveLog(messages);
@@ -182,7 +187,7 @@ export default function App() {
   useEffect(() => {
     const link = voiceRef.current;
     if (!link?.supported) return;
-    if (settings.wakeEnabled && !settingsOpen) {
+    if (settings.wakeEnabled && !settingsOpen && !deckOpen) {
       link.startWake(wakeWord);
       addToast(`Listening for “${wakeWord}”`);
     } else if (!settings.wakeEnabled) {
@@ -381,6 +386,121 @@ export default function App() {
     speakerRef.current?.speakNow(text.replace(/\s+/g, ' ').slice(0, 1200));
   }, [digest]);
 
+  /* ------------------------------------------------------------- research */
+
+  const runResearch = useCallback(
+    async (query: string, rawInput: string, viaVoice = false) => {
+      if (busyRef.current) return;
+      const s = settingsRef.current;
+
+      unlockAudio();
+      speakerRef.current?.prime();
+      speakerRef.current?.cancel();
+      voiceRef.current?.pause();
+
+      const assistantId = uid('a');
+      const progressId = uid('p');
+      setMessages((prev) => [
+        ...prev,
+        { id: uid('u'), role: 'user', text: rawInput, at: Date.now() },
+        { id: progressId, role: 'system', text: `Researching “${query}” — planning searches…`, at: Date.now() },
+        { id: assistantId, role: 'assistant', text: '', at: Date.now(), pending: true, brain: 'deep_research' },
+      ]);
+      setInterim('');
+      setBusy(true);
+      setHud('thinking');
+      cues.send();
+      buzz(9);
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      let synthesis = '';
+      let speakBuffer = '';
+      let failure: string | null = null;
+
+      const patch = (value: Partial<Message>) =>
+        setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, ...value } : m)));
+      const patchProgress = (text: string) =>
+        setMessages((prev) => prev.map((m) => (m.id === progressId ? { ...m, text } : m)));
+
+      const flushSpeech = () => {
+        if (!settingsRef.current.ttsEnabled || !speakerRef.current) return;
+        const match = speakBuffer.match(/^([\s\S]{0,240}?[.!?…])(\s|$)/);
+        if (!match) return;
+        const sentence = match[1].trim();
+        speakBuffer = speakBuffer.slice(match[0].length);
+        if (sentence) speakerRef.current.enqueue(sentence);
+      };
+
+      try {
+        const result = await streamResearch({
+          query,
+          auth: { brain: s.brain, accessToken: s.accessToken },
+          signal: controller.signal,
+          handlers: {
+            onSearchCall: () => patchProgress(`Researching “${query}” — searching the knowledge store…`),
+            onSearchResult: (hits, titles) =>
+              patchProgress(
+                `Researching “${query}” — ${hits || 'a few'} sources${
+                  titles.length ? ` · ${titles.slice(0, 3).join(' · ')}` : ''
+                }`,
+              ),
+            onSynthesis: (chunk) => {
+              synthesis += chunk;
+              speakBuffer += chunk;
+              patch({ text: synthesis, pending: true });
+              flushSpeech();
+            },
+            onSources: (sources) =>
+              patchProgress(`Research complete — ${sources.length} source${sources.length === 1 ? '' : 's'}`),
+            onError: (message) => {
+              failure = message;
+            },
+          },
+        });
+
+        const final = (result.text || synthesis).trim();
+        if (!final && failure) throw new Error(failure);
+        patch({
+          text: final || 'The research agent returned nothing for that topic.',
+          pending: false,
+          brain: `deep_research${result.sources.length ? ` · ${result.sources.length} sources` : ''}`,
+        });
+        if (!result.sources.length) patchProgress('Research complete');
+
+        if (settingsRef.current.ttsEnabled && speakerRef.current) {
+          const tail = speakBuffer.trim();
+          speakBuffer = '';
+          if (tail) speakerRef.current.enqueue(tail);
+          else if (viaVoice && final) speakerRef.current.enqueue(final.replace(/\s+/g, ' ').slice(0, 900));
+        }
+        setHud(speakerRef.current?.speaking ? 'speaking' : 'idle');
+      } catch (error: any) {
+        if (error?.name === 'AbortError') {
+          patch({ pending: false, text: synthesis || '(research interrupted)' });
+          setMessages((prev) => prev.filter((m) => m.id !== progressId));
+        } else {
+          setMessages((prev) => [
+            ...prev.filter((m) => m.id !== assistantId),
+            { id: progressId, role: 'system' as const, text: `Deep research unavailable — ${error?.message || 'no link.'}`, at: Date.now(), error: true },
+          ].filter((m, index, all) => all.findIndex((x) => x.id === m.id) === index));
+          setHud('error');
+          cues.error();
+          buzz([16, 40, 16]);
+          window.setTimeout(() => setHud('idle'), 2600);
+        }
+      } finally {
+        abortRef.current = null;
+        setBusy(false);
+        if (!speakerRef.current?.speaking) {
+          window.setTimeout(() => resumeWakeRef.current(), 900);
+        }
+      }
+    },
+    [],
+  );
+
   /* ----------------------------------------------------------------- send */
 
   const send = useCallback(
@@ -391,6 +511,12 @@ export default function App() {
       if (isBriefingIntent(text)) {
         setMessages((prev) => [...prev, { id: uid('u'), role: 'user', text, at: Date.now() }]);
         void runDigest({ force: false, viaVoice: Boolean(opts.viaVoice) });
+        return;
+      }
+
+      const researchQuery = extractResearchQuery(text);
+      if (researchQuery) {
+        void runResearch(researchQuery, text, Boolean(opts.viaVoice));
         return;
       }
 
@@ -528,7 +654,7 @@ export default function App() {
         }
       }
     },
-    [messages, runAction, runDigest],
+    [messages, runAction, runDigest, runResearch],
   );
 
   sendRef.current = (text: string) => {
@@ -697,10 +823,19 @@ export default function App() {
             <i className="dot" />
             {wakeOn ? 'Wake' : 'Wake off'}
           </button>
-          <span className={`chip ${linked ? 'live' : 'warn'}`} title={`Brain: ${brainLabel}`}>
+          <button
+            type="button"
+            className={`chip ${linked ? 'live' : 'warn'}`}
+            title={`Brain: ${brainLabel} — open the command deck`}
+            onClick={() => setDeckOpen(true)}
+            aria-label="Open command deck"
+          >
             <i className="dot" />
             {brainShort.length > 10 ? `${brainShort.slice(0, 10)}…` : brainShort}
-          </span>
+          </button>
+          <button type="button" className="icon-btn" onClick={() => setDeckOpen(true)} aria-label="Command deck">
+            <GridIcon size={19} />
+          </button>
           <button
             type="button"
             className="icon-btn"
@@ -775,6 +910,19 @@ export default function App() {
         ttsEnabled={settings.ttsEnabled}
         onToggleTts={() => setSettings((prev) => ({ ...prev, ttsEnabled: !prev.ttsEnabled }))}
         hint={hint}
+      />
+
+      <Deck
+        open={deckOpen}
+        onClose={() => setDeckOpen(false)}
+        settings={settings}
+        config={config}
+        onResearch={(topic) => void send(`research ${topic}`)}
+        onBriefing={() => void runDigest({ force: false })}
+        onOpenSettings={() => {
+          setDeckOpen(false);
+          setSettingsOpen(true);
+        }}
       />
 
       <SettingsPanel
