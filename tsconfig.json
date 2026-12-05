@@ -1,0 +1,6 @@
+{
+  "//": "Root project file so a bare `tsc` at the repo root resolves the web app with the right settings. Without it, tooling that type-checks from here falls back to Node16 resolution and no JSX, which is what produced TS2835/TS17004 on every .tsx import.",
+  "extends": "./web/tsconfig.json",
+  "include": ["web/src/**/*.ts", "web/src/**/*.tsx", "web/vite-env.d.ts"],
+  "exclude": ["node_modules", "web/dist", "dist", "mobile", "api"]
+}

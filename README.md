@@ -368,11 +368,11 @@ Full details: [`docs/architecture.md`](docs/architecture.md).
 ## Development
 
 ```bash
-npm run dev      # Express + Vite middleware on one port (preview-safe)
-npm run build    # PWA → web/dist
-npm start        # production server
-npm test         # 13 backend tests, incl. mock OpenJarvis SSE upstream
-npx tsc --noEmit -p web/tsconfig.json
+npm run dev        # Express + Vite middleware on one port (preview-safe)
+npm run typecheck  # tsc -p tsconfig.json — the web app, bundler resolution
+npm run build      # typecheck, then PWA → web/dist
+npm start          # production server
+npm test           # 13 backend tests, incl. mock OpenJarvis SSE upstream
 cd mobile && npm install && npx tsc --noEmit   # Expo shell typechecks
 ```
 

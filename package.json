@@ -9,11 +9,12 @@
   },
   "scripts": {
     "dev": "node server/index.js --dev",
-    "build": "vite build",
+    "build": "npm run typecheck && vite build",
     "start": "node server/index.js",
     "preview": "npm run build && node server/index.js",
     "test": "node --test server/test/*.test.js",
-    "doctor": "bash scripts/doctor.sh"
+    "doctor": "bash scripts/doctor.sh",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "compression": "^1.7.5",
