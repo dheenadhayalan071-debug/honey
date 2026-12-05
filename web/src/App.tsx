@@ -792,7 +792,6 @@ export default function App() {
       ? 'Tap the reactor to speak'
       : 'Type your command';
 
-  const brainShort = brainLabel === 'Honey Core' || brainLabel === 'demo' ? 'Core' : brainLabel;
   const brainChoice = settings.brain.provider;
   const linked =
     Boolean(config?.serverBrain.available) || Boolean(brainChoice && brainChoice !== 'demo');
@@ -801,19 +800,17 @@ export default function App() {
   return (
     <div className="app">
       <div className="bg-grid" aria-hidden />
-      <div className="bg-honey" aria-hidden />
       <div className={`reactor-zone-aura ${fx ? 'fx' : ''}`} aria-hidden />
 
-      <div className="bg-scanlines" aria-hidden />
       <div className="bg-vignette" aria-hidden />
 
       <header className="hud-head">
         <div className="brand">
           <div className="brand-mark">
             <HexGlyph className="glyph" />
-            <span>HONEY</span>
+            <span className="brand-word">Honey</span>
           </div>
-          <div className="brand-sub">OpenJarvis handset link</div>
+          <div className="brand-sub">personal assistant</div>
         </div>
         <div className="head-right">
           <button
@@ -825,16 +822,6 @@ export default function App() {
             title={wakeOn ? `Listening for “${wakeWord}”` : 'Wake word off'}
           >
             <PowerIcon />
-          </button>
-          <button
-            type="button"
-            className={`chip brain ${linked ? 'live' : 'warn'}`}
-            title={`Brain: ${brainLabel} — open the command deck`}
-            onClick={() => setDeckOpen(true)}
-            aria-label={`Brain: ${brainLabel}. Open the command deck.`}
-          >
-            <i className="dot" />
-            <span className="chip-text">{brainShort}</span>
           </button>
           <button type="button" className="icon-btn head-deck" onClick={() => setDeckOpen(true)} aria-label="Command deck">
             <GridIcon size={19} />
@@ -853,6 +840,19 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      <div className="status-rail" aria-label="Link status">
+        <span className={`rail-item ${linked ? 'is-live' : 'is-off'}`}>
+          <i className="dot" />
+          {linked ? 'linked' : 'offline'}
+        </span>
+        <span className="rail-item rail-brain">{brainLabel}</span>
+        {config?.serverBrain?.model && config.serverBrain.model !== 'auto' ? (
+          <span className="rail-item rail-model">{config.serverBrain.model}</span>
+        ) : null}
+        <span className="rail-spacer" />
+        <span className="rail-item">{wakeOn ? 'wake armed' : 'wake off'}</span>
+      </div>
 
       <main className="stage">
         <div style={{ paddingTop: 4 }}>

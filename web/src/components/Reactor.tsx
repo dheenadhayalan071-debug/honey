@@ -15,23 +15,23 @@ export function ReactorSvg({ size = 200 }: { size?: number }) {
       <defs>
         <radialGradient id="core" cx="50%" cy="42%" r="60%">
           <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="35%" stopColor="#c6fbff" />
-          <stop offset="70%" stopColor="#3fe6ff" />
-          <stop offset="100%" stopColor="#0b7f9c" stopOpacity="0.2" />
+          <stop offset="35%" stopColor="#fff3e0" />
+          <stop offset="70%" stopColor="#f0a63a" />
+          <stop offset="100%" stopColor="#7a4d12" stopOpacity="0.2" />
         </radialGradient>
         <radialGradient id="halo" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#9df6ff" stopOpacity="0.55" />
-          <stop offset="55%" stopColor="#3fe6ff" stopOpacity="0.16" />
-          <stop offset="100%" stopColor="#3fe6ff" stopOpacity="0" />
+          <stop offset="0%" stopColor="#ffd08a" stopOpacity="0.55" />
+          <stop offset="55%" stopColor="#f0a63a" stopOpacity="0.16" />
+          <stop offset="100%" stopColor="#f0a63a" stopOpacity="0" />
         </radialGradient>
         <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#9df6ff" stopOpacity="0.95" />
-          <stop offset="50%" stopColor="#3fe6ff" stopOpacity="0.25" />
-          <stop offset="100%" stopColor="#9df6ff" stopOpacity="0.85" />
+          <stop offset="0%" stopColor="#ffd08a" stopOpacity="0.95" />
+          <stop offset="50%" stopColor="#f0a63a" stopOpacity="0.25" />
+          <stop offset="100%" stopColor="#ffd08a" stopOpacity="0.85" />
         </linearGradient>
         <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#5c8fa3" stopOpacity="0.65" />
-          <stop offset="100%" stopColor="#123644" stopOpacity="0.45" />
+          <stop offset="0%" stopColor="#6f6a61" stopOpacity="0.65" />
+          <stop offset="100%" stopColor="#1f1f23" stopOpacity="0.45" />
         </linearGradient>
         <filter id="softGlow" x="-60%" y="-60%" width="220%" height="220%">
           <feGaussianBlur stdDeviation="5" result="blur" />
@@ -44,7 +44,7 @@ export function ReactorSvg({ size = 200 }: { size?: number }) {
 
       {/* outer engraved casing */}
       <circle cx="100" cy="100" r="97" fill="none" stroke="url(#steel)" strokeWidth="1.4" />
-      <circle cx="100" cy="100" r="92" fill="none" stroke="#9df6ff" strokeOpacity="0.1" strokeWidth="0.8" />
+      <circle cx="100" cy="100" r="92" fill="none" stroke="#ffd08a" strokeOpacity="0.1" strokeWidth="0.8" />
 
       {/* rotating tick ring */}
       <g className="spin-slow">
@@ -71,7 +71,7 @@ export function ReactorSvg({ size = 200 }: { size?: number }) {
       {/* segmented outer ring */}
       <g className="spin-fast">
         <circle cx="100" cy="100" r="74" fill="none" stroke="url(#ringGrad)" strokeWidth="3.4" strokeDasharray="44 13 8 13" strokeLinecap="round" />
-        <circle cx="100" cy="100" r="81" fill="none" stroke="#9df6ff" strokeOpacity="0.22" strokeWidth="1" strokeDasharray="2 7" />
+        <circle cx="100" cy="100" r="81" fill="none" stroke="#ffd08a" strokeOpacity="0.22" strokeWidth="1" strokeDasharray="2 7" />
       </g>
 
       {/* honeycomb lattice — the "Honey" signature */}
@@ -79,11 +79,11 @@ export function ReactorSvg({ size = 200 }: { size?: number }) {
         <polygon
           points="100,66 129.4,83 129.4,117 100,134 70.6,117 70.6,83"
           fill="none"
-          stroke="#ffb64a"
+          stroke="#f0a63a"
           strokeOpacity="0.35"
           strokeWidth="0.9"
         />
-        <circle cx="100" cy="100" r="60" fill="none" stroke="#3fe6ff" strokeOpacity="0.18" strokeWidth="0.8" strokeDasharray="18 22" />
+        <circle cx="100" cy="100" r="60" fill="none" stroke="#f0a63a" strokeOpacity="0.18" strokeWidth="0.8" strokeDasharray="18 22" />
       </g>
 
       {/* coil housing */}
@@ -99,8 +99,8 @@ export function ReactorSvg({ size = 200 }: { size?: number }) {
               width="9"
               height="4.4"
               rx="1.6"
-              fill="#0d3d4d"
-              stroke="#5fd8ee"
+              fill="#241a0c"
+              stroke="#ffc978"
               strokeOpacity="0.55"
               strokeWidth="0.8"
               transform={`rotate(${(angle * 180) / Math.PI + 90} ${100 + Math.cos(angle) * 57} ${100 + Math.sin(angle) * 57})`}
@@ -111,23 +111,23 @@ export function ReactorSvg({ size = 200 }: { size?: number }) {
 
       {/* inner chrome ring */}
       <circle cx="100" cy="100" r="45" fill="none" stroke="url(#steel)" strokeWidth="2.2" />
-      <circle cx="100" cy="100" r="41" fill="none" stroke="#9df6ff" strokeOpacity="0.28" strokeWidth="0.8" />
+      <circle cx="100" cy="100" r="41" fill="none" stroke="#ffd08a" strokeOpacity="0.28" strokeWidth="0.8" />
 
       {/* halo + core */}
       <circle className="halo" cx="100" cy="100" r="40" fill="url(#halo)" />
       <g className="core-pulse" filter="url(#softGlow)">
-        <circle cx="100" cy="100" r="26" fill="#3fe6ff" fillOpacity="0.16" />
+        <circle cx="100" cy="100" r="26" fill="#f0a63a" fillOpacity="0.16" />
         <circle cx="100" cy="100" r="17" fill="url(#core)" />
         <circle cx="100" cy="100" r="7" fill="#ffffff" fillOpacity="0.9" />
       </g>
 
       {/* triangular iris */}
-      <path d="M100 82.5l15.2 26.4H84.8z" fill="none" stroke="#eafeff" strokeOpacity="0.45" strokeWidth="0.9" />
+      <path d="M100 82.5l15.2 26.4H84.8z" fill="none" stroke="#fff8ec" strokeOpacity="0.45" strokeWidth="0.9" />
 
       {/* engraved legend */}
       <g opacity="0.5">
         <path id="legendArc" d="M 100 100 m -88 0 a 88 88 0 1 1 176 0 a 88 88 0 1 1 -176 0" fill="none" />
-        <text fontSize="5.1" letterSpacing="2.6" fill="#9df6ff" fillOpacity="0.75" fontFamily="Orbitron, sans-serif">
+        <text fontSize="5.1" letterSpacing="2.6" fill="#ffd08a" fillOpacity="0.75" fontFamily="JetBrains Mono Variable, monospace">
           <textPath href="#legendArc" startOffset="6%">
             HONEY · OPENJARVIS LINK · SYSTEMS NOMINAL ·
           </textPath>

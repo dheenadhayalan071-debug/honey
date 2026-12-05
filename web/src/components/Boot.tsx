@@ -45,7 +45,7 @@ export function Boot({ onDone, linked, brainLabel, wakeWord }: BootProps) {
         <div className="boot-reactor">
           <ReactorSvg />
         </div>
-        <div className="boot-title">HONEY</div>
+        <div className="boot-title">Honey</div>
         <div className="boot-progress" aria-hidden>
           <i />
         </div>

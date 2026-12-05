@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Honey \u2014 a Stark-grade, voice-first mobile assistant built on OpenJarvis",
+  "description": "Honey — a Stark-grade, voice-first mobile assistant built on OpenJarvis",
   "engines": {
     "node": ">=20"
   },
@@ -22,8 +22,8 @@
     "express": "^4.21.2"
   },
   "devDependencies": {
-    "@fontsource/orbitron": "^5.2.5",
-    "@fontsource/rajdhani": "^5.2.5",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource-variable/space-grotesk": "^5.3.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
