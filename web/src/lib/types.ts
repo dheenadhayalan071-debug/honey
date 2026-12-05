@@ -46,7 +46,7 @@ export interface ServerConfig {
   version: string;
   wakeWord: string;
   demo: boolean;
-  serverBrain: { available: boolean; provider?: string; model?: string };
+  serverBrain: { available: boolean; provider?: string; model?: string; keySource?: string; temperature?: number };
   openjarvis: { configured: boolean; model: string };
   /** Skills declared with HONEY_SKILLS (see docs/CONNECT.md — /v1/skills is empty on 1.0.x). */
   skills?: { declared: string[] };

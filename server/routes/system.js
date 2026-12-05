@@ -28,7 +28,13 @@ systemRouter.get('/config', (_req, res) => {
     wakeWord: config.wakeWord,
     demo: config.demo.enabled,
     serverBrain: config.hasServerBrain
-      ? { available: true, provider: config.brain.provider, model: config.brain.model || 'auto' }
+      ? {
+          available: true,
+          provider: config.brain.provider,
+          model: config.brain.model || 'auto',
+          keySource: config.brain.keySource || '',
+          temperature: config.brain.temperature,
+        }
       : { available: false },
     openjarvis: {
       configured: Boolean(config.openjarvis.url),

@@ -51,6 +51,24 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
 
   const linked = isJarvisLinked(settings.brain, config);
 
+  const providerLabel = (id?: string) =>
+    config?.providers.find((provider) => provider.id === id)?.label || id || 'server default';
+  const deviceBrain =
+    settings.brain.provider === 'demo'
+      ? 'offline core — no key needed'
+      : !settings.brain.provider
+        ? config?.serverBrain.available
+          ? `server default · ${providerLabel(config.serverBrain.provider)}`
+          : 'server default — no key on the server yet'
+        : `${providerLabel(settings.brain.provider)} · ${settings.brain.model || 'auto model'}${
+            settings.brain.apiKey ? '' : ' · no key on this device'
+          }`;
+  const deploymentBrain = config?.serverBrain.available
+    ? `${providerLabel(config.serverBrain.provider)} · ${config.serverBrain.model || 'auto model'}${
+        config.serverBrain.keySource ? ` · ${config.serverBrain.keySource}` : ''
+      }`
+    : 'no provider key in the deployment env';
+
   const refresh = useCallback(async () => {
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -167,6 +185,20 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
           {/* -------------------------------------------------------- system */}
           {tab === 'system' && (
             <>
+              <section className="section">
+                <div className="section-title">Brains</div>
+                <div className="deck-rows">
+                  <Row label="This device" value={deviceBrain} />
+                  <Row label="Deployment" value={deploymentBrain} />
+                  <Row label="OpenJarvis" value={linked ? 'linked' : 'not linked'} />
+                </div>
+                <div className="btn-row">
+                  <button type="button" className="btn" onClick={onOpenSettings}>
+                    Change brain
+                  </button>
+                </div>
+              </section>
+
               <section className="section">
                 <div className="section-title">Deep research</div>
                 <p className="hint" style={{ margin: 0 }}>

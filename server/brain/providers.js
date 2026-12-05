@@ -39,7 +39,10 @@ export const PROVIDERS = {
     label: 'OpenRouter',
     kind: 'openai',
     defaultUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'openai/gpt-4o-mini',
+    // No pinned default: a blank model ranks OpenRouter's catalogue and answers
+    // on the strongest chat model the key can actually reach. Pinning a 2024
+    // mini model here would quietly cap the whole product.
+    defaultModel: '',
     hint: 'One key, most models. sk-or-…',
   },
   gemini: {
@@ -233,24 +236,39 @@ async function detectModel(brain, signal) {
  * OPENJARVIS_MODEL.
  */
 const MODEL_FAMILIES = [
-  [/claude[-_. ]?opus/, 100],
-  [/claude[-_. ]?sonnet/, 92],
-  [/claude[-_. ]?haiku/, 62],
-  [/\bgpt[-_. ]?5\b/, 96],
+  // Anthropic
+  [/claude.*opus/, 97],
+  [/claude.*sonnet/, 93],
+  [/claude.*haiku/, 66],
+  // OpenAI
+  [/\bgpt[-_. ]?5(?:\.\d)?[-_. ]?mini/, 74],
+  [/\bgpt[-_. ]?5(?:\.\d)?/, 95],
+  [/\bgpt[-_. ]?4\.1[-_. ]?mini/, 66],
+  [/\bgpt[-_. ]?4\.1\b/, 89],
   [/\bo[34](?:[-_. ]|$)/, 90],
-  [/\bgpt[-_. ]?4\.1\b/, 88],
-  [/\bgpt[-_. ]?4o(?![-_. ]?mini)/, 80],
   [/\bgpt[-_. ]?4o[-_. ]?mini/, 58],
-  [/\bgpt[-_. ]?4(?:[-_. ]|$)/, 72],
+  [/\bgpt[-_. ]?4o/, 80],
+  [/\bgpt[-_. ]?4(?:[-_. ]|$)/, 70],
+  [/\bgpt[-_. ]?oss/, 74],
+  // Google
+  [/gemini[-_. ]?3.*pro/, 94],
   [/gemini.*pro/, 88],
-  [/gemini.*flash/, 66],
-  [/deepseek.*(r1|v3)/, 86],
+  [/gemini.*flash/, 70],
+  [/gemini/, 58],
+  // xAI and friends
+  [/grok[-_. ]?4/, 92],
+  [/grok/, 80],
+  [/deepseek.*(r1|v3|chat)/, 86],
   [/deepseek/, 70],
-  [/qwen.*(235b|480b|max)/, 90],
+  [/qwen.*(235b|480b|max|coder-plus)/, 90],
   [/qwen.*(72b|110b)/, 84],
   [/qwen.*(32b|30b)/, 76],
   [/qwen.*(14b|9b|8b|7b)/, 58],
   [/qwen.*(4b|3b|2b|1\.5b|0\.5b)/, 42],
+  [/kimi.*k2/, 84],
+  [/glm[-_. ]?4/, 82],
+  [/minimax/, 70],
+  [/llama.*4.*(maverick|scout)/, 78],
   [/llama.*(405b|70b)/, 78],
   [/llama.*(13b|8b)/, 52],
   [/llama.*(3b|1b)/, 36],
@@ -259,11 +277,14 @@ const MODEL_FAMILIES = [
   [/mistral.*(small|medium)/, 56],
   [/gemma.*(27b|12b)/, 60],
   [/gemma/, 44],
+  [/nova.*(pro|premier)/, 74],
+  [/command[-_. ]?[ar]/, 70],
   [/phi/, 44],
 ];
 
 /** Anything that cannot hold a conversation should never be selected. */
-const NON_CHAT = /embed|bge[-_]|e5[-_]|whisper|\btts\b|rerank|paraphrase|clip|stable-diffusion|guard/i;
+const NON_CHAT =
+  /embed|bge[-_]|e5[-_]|whisper|\btts\b|\baudio\b|rerank|paraphrase|clip|stable-diffusion|diffusion|guard|moderation|safety|\bimage\b|\bvideo\b|sdxl|\bflux\b|nano-banana/i;
 
 export function scoreModel(id = '') {
   const name = String(id).toLowerCase();
@@ -279,8 +300,28 @@ export function scoreModel(id = '') {
   if (params) score += Math.min(6, Math.log10(Math.max(1, Number(params[1]))) * 2);
   if (/reasoning|thinking|r1/.test(name)) score += 3;
   if (/mini|nano|tiny|small|lite/.test(name)) score -= 6;
+
+  // Auto-selection should land on the strongest model a normal budget can run,
+  // not the priciest line item on the invoice. Opus / ultra / preview builds stay
+  // selectable by name — they just have to be chosen on purpose.
+  if (/opus|ultra|preview|experimental/.test(name)) score -= 6;
+
+  // Variant suffixes fragment one model across many ids: prefer the base id, and
+  // prefer the paid (steadier, no rate-limit queue) entry over `:free`.
+  if (/:(?:free|extended|online|thinking-max)$/.test(name)) score -= 2;
+
   if (/latest/.test(name)) score += 0.5;
   return score;
+}
+
+/**
+ * OpenRouter asks every caller to identify itself. Keeping this in one place
+ * means the test button, model discovery and streaming all look like the same
+ * app to the router.
+ */
+export function attributionHeaders(brain = {}) {
+  if (brain.provider !== 'openrouter') return {};
+  return { 'HTTP-Referer': 'https://honey-pi-nine.vercel.app', 'X-Title': 'Honey' };
 }
 
 /** Best conversational model from a `/v1/models` list, or null if none usable. */
@@ -356,9 +397,7 @@ export async function streamChat({ brain, messages, signal, onDelta, onThought }
     headers: {
       'Content-Type': 'application/json',
       ...(brain.apiKey ? { Authorization: `Bearer ${brain.apiKey}` } : {}),
-      ...(brain.provider === 'openrouter'
-        ? { 'HTTP-Referer': 'https://github.com/honey-assistant', 'X-Title': 'Honey' }
-        : {}),
+      ...attributionHeaders(brain),
     },
     body: JSON.stringify({
       model,
@@ -450,7 +489,13 @@ export async function testBrain(brain) {
         }),
       });
       if (!res.ok) throw await upstreamError(res, brain.label);
-      return { ok: true, model: brain.model, detail: 'Linked.', latencyMs: Date.now() - started };
+      return {
+        ok: true,
+        provider: 'anthropic',
+        model: brain.model || PROVIDERS.anthropic.defaultModel,
+        detail: 'Linked.',
+        latencyMs: Date.now() - started,
+      };
     }
 
     const model = await detectModel(brain, controller.signal);
@@ -460,6 +505,7 @@ export async function testBrain(brain) {
       headers: {
         'Content-Type': 'application/json',
         ...(brain.apiKey ? { Authorization: `Bearer ${brain.apiKey}` } : {}),
+        ...attributionHeaders(brain),
       },
       body: JSON.stringify({
         model,
@@ -470,7 +516,7 @@ export async function testBrain(brain) {
     });
     if (!res.ok) throw await upstreamError(res, brain.label);
     await res.json().catch(() => ({}));
-    return { ok: true, model, detail: 'Linked.', latencyMs: Date.now() - started };
+    return { ok: true, provider: brain.provider, model, detail: 'Linked.', latencyMs: Date.now() - started };
   } finally {
     clearTimeout(timer);
   }
