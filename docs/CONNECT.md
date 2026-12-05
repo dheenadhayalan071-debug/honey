@@ -247,7 +247,7 @@ jarvis digest                # read it in the terminal
 | Honey returns `503 {"error":"No OpenJarvis server configured."}` | `OPENJARVIS_URL` empty on the server and no per-phone override | set it, or use ⚙ → Brain → OpenJarvis |
 | Deck says *OpenJarvis not linked* but chat works | phone is using its own provider, server has none | expected; link the server for the deck, or ignore |
 | Digest bar: *no briefing yet* | 404 before the first generation | tap ☀ / *rebuild* |
-| Digest text but no audio | host TTS not configured (`kokoro`, OpenAI speech, …) | fine — Honey speaks the text with the device voice |
+| Digest text but no audio | host TTS not configured (`kokoro`, OpenAI speech, …); `/api/digest/audio` answers `500 text/plain`, or logs `RuntimeError: File at path . is not a file` | expected on a fresh host — Honey speaks the text with the device voice |
 | Mic blocked / wake word dead | page served over plain HTTP on a non-localhost host | HTTPS or `http://localhost`; LAN IPs need the native shell |
 | Phone can't reach `http://192.168.x.x:3000` | different network, or cleartext blocked | same Wi-Fi + APK (allows cleartext) + `HONEY_CORS_ORIGINS` |
 | `429` from `/api/chat` | rate limit (40/min/IP) | raise `HONEY_CHAT_PER_MINUTE` |
