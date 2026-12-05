@@ -1,0 +1,373 @@
+/**
+ * Brain adapters — one tiny interface over every LLM we support.
+ *
+ * All of them speak OpenAI-style chat completions except Anthropic, which gets
+ * its own translation layer. OpenJarvis is first-class: it exposes an
+ * OpenAI-compatible `/v1/chat/completions`, so pointing Honey at your own
+ * OpenJarvis core is just a base URL and a bearer token.
+ */
+import { config } from '../config.js';
+
+export const PROVIDERS = {
+  demo: {
+    label: 'Honey Core (offline)',
+    kind: 'demo',
+    hint: 'No key needed. Time, maths, notes, timers, banter.',
+  },
+  openjarvis: {
+    label: 'OpenJarvis',
+    kind: 'openai',
+    needsUrl: true,
+    defaultUrl: config.openjarvis.url,
+    hint: 'Your own cloud-hosted OpenJarvis API. Model auto-detected.',
+  },
+  openai: {
+    label: 'OpenAI',
+    kind: 'openai',
+    defaultUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    hint: 'Platform key, sk-…',
+  },
+  groq: {
+    label: 'Groq',
+    kind: 'openai',
+    defaultUrl: 'https://api.groq.com/openai/v1',
+    defaultModel: 'llama-3.3-70b-versatile',
+    hint: 'Fast and cheap. gsk_… key.',
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    kind: 'openai',
+    defaultUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openai/gpt-4o-mini',
+    hint: 'One key, most models. sk-or-…',
+  },
+  gemini: {
+    label: 'Google Gemini',
+    kind: 'openai',
+    defaultUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.0-flash',
+    hint: 'Free tier available.',
+  },
+  anthropic: {
+    label: 'Anthropic',
+    kind: 'anthropic',
+    defaultUrl: 'https://api.anthropic.com',
+    defaultModel: 'claude-sonnet-4-5',
+    hint: 'sk-ant-… key.',
+  },
+  ollama: {
+    label: 'Ollama (local)',
+    kind: 'openai',
+    defaultUrl: 'http://localhost:11434/v1',
+    defaultModel: 'llama3.2',
+    needsUrl: true,
+    hint: 'Only reachable if Honey Core can see your machine.',
+  },
+  custom: {
+    label: 'Custom endpoint',
+    kind: 'openai',
+    needsUrl: true,
+    hint: 'Any OpenAI-compatible /chat/completions.',
+  },
+};
+
+function trimUrl(url = '') {
+  return url.trim().replace(/\/+$/, '');
+}
+
+/** Pick the brain for this request: phone-supplied > server env > demo. */
+export function resolveBrain(body = {}) {
+  const supplied = body.brain || {};
+  const provider = (supplied.provider || config.brain.provider || 'demo').toLowerCase();
+  const spec = PROVIDERS[provider];
+
+  if (!spec || provider === 'demo') return { provider: 'demo', kind: 'demo', label: 'Honey Core', source: 'demo' };
+
+  const fromClient = Boolean(supplied.provider);
+  const baseUrl = trimUrl(
+    supplied.baseUrl ||
+      (provider === 'openjarvis' ? config.openjarvis.url : '') ||
+      (!fromClient ? config.brain.baseUrl : '') ||
+      spec.defaultUrl ||
+      '',
+  );
+  const apiKey =
+    supplied.apiKey ||
+    (provider === 'openjarvis' ? config.openjarvis.apiKey : '') ||
+    (!fromClient ? config.brain.apiKey : '') ||
+    '';
+  const model =
+    supplied.model ||
+    (provider === 'openjarvis' ? config.openjarvis.model : '') ||
+    (!fromClient ? config.brain.model : '') ||
+    spec.defaultModel ||
+    '';
+
+  return {
+    provider,
+    kind: spec.kind,
+    label: spec.label,
+    baseUrl,
+    apiKey,
+    model,
+    temperature: Number.isFinite(supplied.temperature) ? supplied.temperature : config.brain.temperature,
+    source: fromClient ? 'phone' : 'server',
+    agent: provider === 'openjarvis' ? config.openjarvis.agent : '',
+  };
+}
+
+class BrainError extends Error {
+  constructor(code, message, status = 502) {
+    super(message);
+    this.code = code;
+    this.status = status;
+    this.expose = true;
+  }
+}
+
+const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0|::1|\[::1\]|172\.(1[6-9]|2\d|3[01])\.)/i;
+
+/** Optional SSRF guard for public deployments (HONEY_STRICT_URLS=1). */
+function assertReachable(url) {
+  if (!config.strictUrls) return;
+  let host = '';
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    throw new BrainError('bad_url', 'That endpoint is not a valid URL.', 400);
+  }
+  if (PRIVATE_HOST.test(host) || /\.(local|internal|lan)$/i.test(host)) {
+    throw new BrainError(
+      'blocked',
+      'That endpoint is private and blocked on this deployment. Unset HONEY_STRICT_URLS to allow LAN addresses.',
+      400,
+    );
+  }
+}
+
+function friendlyStatus(status, provider) {
+  if (status === 401 || status === 403) return `${provider} rejected the key. Check it in Settings.`;
+  if (status === 404) return `${provider} didn't recognise that model or endpoint.`;
+  if (status === 429) return `${provider} is rate-limiting me. Give it a moment.`;
+  if (status >= 500) return `${provider} is having a bad day (${status}).`;
+  return `${provider} returned ${status}.`;
+}
+
+async function upstreamError(res, provider) {
+  let detail = '';
+  try {
+    const text = await res.text();
+    detail = text.slice(0, 300);
+  } catch {
+    /* noop */
+  }
+  const error = new BrainError('upstream', friendlyStatus(res.status, provider), 502);
+  error.detail = detail;
+  return error;
+}
+
+const modelCache = new Map();
+
+async function detectModel(brain, signal) {
+  if (brain.model && brain.model !== 'auto') return brain.model;
+  const key = brain.baseUrl;
+  const cached = modelCache.get(key);
+  if (cached && Date.now() - cached.at < 300_000) return cached.model;
+
+  const res = await fetch(`${brain.baseUrl}/models`, {
+    headers: brain.apiKey ? { Authorization: `Bearer ${brain.apiKey}` } : {},
+    signal,
+  });
+  if (!res.ok) throw await upstreamError(res, brain.label);
+  const data = await res.json();
+  const list = Array.isArray(data?.data) ? data.data : [];
+  const model = list.find((m) => !/embed|whisper|tts/i.test(m.id))?.id || list[0]?.id;
+  if (!model) throw new BrainError('no_model', `${brain.label} reports no models. Is a model pulled?`, 503);
+  modelCache.set(key, { model, at: Date.now() });
+  return model;
+}
+
+/** Yield parsed JSON payloads from a text/event-stream response. */
+export async function* sseEvents(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let boundary;
+      while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+        const chunk = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        for (const line of chunk.split('\n')) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            yield JSON.parse(payload);
+          } catch {
+            /* ignore keep-alives and malformed frames */
+          }
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock?.();
+  }
+}
+
+function normaliseMessages(messages = []) {
+  return messages
+    .filter((m) => m && typeof m.content === 'string' && m.content.trim())
+    .map((m) => ({
+      role: ['system', 'assistant', 'tool'].includes(m.role) ? m.role : 'user',
+      content: m.content,
+    }));
+}
+
+/**
+ * Stream a completion. Calls onDelta(text) for each token and resolves with
+ * the full text + metadata. Throwing triggers the caller's fallback path.
+ */
+export async function streamChat({ brain, messages, signal, onDelta, onThought }) {
+  const clean = normaliseMessages(messages);
+  if (!clean.length) throw new BrainError('empty', 'No messages to send.', 400);
+
+  assertReachable(brain.baseUrl);
+
+  if (brain.kind === 'anthropic') return streamAnthropic({ brain, messages: clean, signal, onDelta });
+
+  const model = await detectModel(brain, signal);
+  const url = `${brain.baseUrl}/chat/completions`;
+
+  const res = await fetch(url, {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(brain.apiKey ? { Authorization: `Bearer ${brain.apiKey}` } : {}),
+      ...(brain.provider === 'openrouter'
+        ? { 'HTTP-Referer': 'https://github.com/honey-assistant', 'X-Title': 'Honey' }
+        : {}),
+    },
+    body: JSON.stringify({
+      model,
+      messages: clean,
+      temperature: brain.temperature,
+      max_tokens: 700,
+      stream: true,
+    }),
+  });
+
+  if (!res.ok) throw await upstreamError(res, brain.label);
+
+  let text = '';
+  for await (const event of sseEvents(res)) {
+    if (event.error) throw new BrainError('upstream', event.error.message || 'Upstream error', 502);
+    const choice = event.choices?.[0];
+    if (!choice) continue;
+    const delta = choice.delta || {};
+    if (delta.reasoning_content && onThought) onThought(delta.reasoning_content);
+    if (delta.content) {
+      text += delta.content;
+      onDelta(delta.content);
+    }
+  }
+  return { text, model, provider: brain.provider };
+}
+
+async function streamAnthropic({ brain, messages, signal, onDelta }) {
+  const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const turns = messages
+    .filter((m) => m.role !== 'system')
+    .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
+
+  const res = await fetch(`${trimUrl(brain.baseUrl)}/v1/messages`, {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': brain.apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: brain.model || PROVIDERS.anthropic.defaultModel,
+      system,
+      messages: turns,
+      max_tokens: 700,
+      temperature: brain.temperature,
+      stream: true,
+    }),
+  });
+
+  if (!res.ok) throw await upstreamError(res, brain.label);
+
+  let text = '';
+  for await (const event of sseEvents(res)) {
+    if (event.type === 'content_block_delta' && event.delta?.text) {
+      text += event.delta.text;
+      onDelta(event.delta.text);
+    }
+    if (event.type === 'error') throw new BrainError('upstream', event.error?.message || 'Anthropic error', 502);
+  }
+  return { text, model: brain.model, provider: brain.provider };
+}
+
+/** Validate a brain configuration without sending a full conversation. */
+export async function testBrain(brain) {
+  const started = Date.now();
+  if (brain.kind === 'demo') return { ok: true, brain: 'demo', detail: 'Offline core ready.', latencyMs: 0 };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    if (!brain.baseUrl) throw new BrainError('no_url', 'That provider needs a base URL.', 400);
+    assertReachable(brain.baseUrl);
+
+    if (brain.kind === 'anthropic') {
+      const res = await fetch(`${trimUrl(brain.baseUrl)}/v1/messages`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': brain.apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify({
+          model: brain.model || PROVIDERS.anthropic.defaultModel,
+          max_tokens: 8,
+          messages: [{ role: 'user', content: 'ping' }],
+        }),
+      });
+      if (!res.ok) throw await upstreamError(res, brain.label);
+      return { ok: true, model: brain.model, detail: 'Linked.', latencyMs: Date.now() - started };
+    }
+
+    const model = await detectModel(brain, controller.signal);
+    const res = await fetch(`${brain.baseUrl}/chat/completions`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(brain.apiKey ? { Authorization: `Bearer ${brain.apiKey}` } : {}),
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: 'ping' }],
+        max_tokens: 8,
+        stream: false,
+      }),
+    });
+    if (!res.ok) throw await upstreamError(res, brain.label);
+    await res.json().catch(() => ({}));
+    return { ok: true, model, detail: 'Linked.', latencyMs: Date.now() - started };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export { BrainError };

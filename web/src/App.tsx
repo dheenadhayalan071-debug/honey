@@ -1,0 +1,825 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Boot } from './components/Boot';
+import { Composer } from './components/Composer';
+import { DigestPlayer, type DigestView } from './components/DigestPlayer';
+import { GearIcon, HexGlyph, SunriseIcon } from './components/Icons';
+import { Reactor } from './components/Reactor';
+import { SettingsPanel } from './components/SettingsPanel';
+import { Transcript } from './components/Transcript';
+import { deleteHistory, fetchConfig, fetchHistory, streamChat } from './lib/api';
+import { buzz, cues, unlockAudio } from './lib/audio';
+import { digestToMessage, isBriefingIntent, loadDigest } from './lib/digest';
+import { englishVoices, Speaker, speechSupported, synthSupported, VoiceLink } from './lib/speech';
+import { clearLog, hasBooted, loadLog, loadSettings, markBooted, saveLog, saveSettings, uid } from './lib/storage';
+import type { Action, HudState, Message, ServerConfig, Settings, Timer } from './lib/types';
+
+interface Toast {
+  id: string;
+  text: string;
+}
+
+export default function App() {
+  const [settings, setSettings] = useState<Settings>(loadSettings);
+  const [messages, setMessages] = useState<Message[]>(loadLog);
+  const [hud, setHud] = useState<HudState>('idle');
+  const [interim, setInterim] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [config, setConfig] = useState<ServerConfig | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [timers, setTimers] = useState<Timer[]>([]);
+  const [now, setNow] = useState(Date.now());
+  const [booted, setBooted] = useState<boolean>(hasBooted);
+  const [brainLabel, setBrainLabel] = useState('Honey Core');
+  const [fx, setFx] = useState<string | null>(null);
+  const [installEvent, setInstallEvent] = useState<any>(null);
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [digest, setDigest] = useState<DigestView | null>(null);
+
+  const settingsRef = useRef(settings);
+  const configRef = useRef(config);
+  const voiceRef = useRef<VoiceLink | null>(null);
+  const speakerRef = useRef<Speaker | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const busyRef = useRef(false);
+  const settingsOpenRef = useRef(false);
+  const sendRef = useRef<(text: string) => void>(() => {});
+  const resumeWakeRef = useRef<() => void>(() => {});
+  const batteryRef = useRef<number | null>(null);
+  const fxTimer = useRef<number | null>(null);
+  const digestUrlRef = useRef<string | null>(null);
+  const digestAbortRef = useRef<AbortController | null>(null);
+
+  const wakeWord = config?.wakeWord || 'honey';
+  const voiceReady = useMemo(() => speechSupported(), []);
+
+  /* ------------------------------------------------------------- persist */
+
+  useEffect(() => {
+    settingsRef.current = settings;
+    saveSettings(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+
+  useEffect(() => {
+    settingsOpenRef.current = settingsOpen;
+    if (settingsOpen) {
+      voiceRef.current?.pause();
+    } else {
+      resumeWakeRef.current();
+    }
+  }, [settingsOpen]);
+
+  useEffect(() => {
+    saveLog(messages);
+  }, [messages]);
+
+  /* ----------------------------------------------------------- utilities */
+
+  const addToast = useCallback((text: string) => {
+    const id = uid('t');
+    setToasts((prev) => [...prev.slice(-2), { id, text }]);
+    window.setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3200);
+  }, []);
+
+  const flashFx = useCallback((name: string) => {
+    setFx(name);
+    if (fxTimer.current) window.clearTimeout(fxTimer.current);
+    fxTimer.current = window.setTimeout(() => setFx(null), 2600);
+  }, []);
+
+  const resumeWake = useCallback(() => {
+    const link = voiceRef.current;
+    if (!link?.supported) return;
+    const s = settingsRef.current;
+    if (!s.wakeEnabled || settingsOpenRef.current || speakerRef.current?.speaking) return;
+    if (link.activeMode === 'off') {
+      link.startWake(configRef.current?.wakeWord || 'honey');
+    }
+  }, []);
+  resumeWakeRef.current = resumeWake;
+
+  /* -------------------------------------------------------------- speaker */
+
+  useEffect(() => {
+    if (!synthSupported()) return;
+    const speaker = new Speaker((speaking) => {
+      if (speaking) {
+        voiceRef.current?.pause();
+        setHud('speaking');
+      } else {
+        setHud((current) => (current === 'speaking' ? 'idle' : current));
+        window.setTimeout(() => resumeWakeRef.current(), 420);
+      }
+    });
+    speakerRef.current = speaker;
+    setVoices(englishVoices());
+    window.setTimeout(() => {
+      setVoices(englishVoices());
+      if (settingsRef.current.voiceURI) speaker.setVoice(settingsRef.current.voiceURI);
+    }, 400);
+    const onVoices = () => setVoices(englishVoices());
+    window.speechSynthesis?.addEventListener?.('voiceschanged', onVoices);
+    return () => {
+      speaker.cancel();
+      window.speechSynthesis?.removeEventListener?.('voiceschanged', onVoices);
+      speakerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    speakerRef.current?.setVoice(settings.voiceURI);
+    speakerRef.current?.setRate(settings.rate);
+  }, [settings.voiceURI, settings.rate]);
+
+  /* ---------------------------------------------------------------- voice */
+
+  useEffect(() => {
+    if (!speechSupported()) return;
+    const link = new VoiceLink({
+      onInterim: (text) => setInterim(text),
+      onWake: () => {
+        cues.wake();
+        buzz(18);
+        setInterim('');
+        setHud('listening');
+      },
+      onCommand: (text) => {
+        setInterim('');
+        sendRef.current(text);
+      },
+      onUtterance: (text) => {
+        setInterim('');
+        sendRef.current(text);
+      },
+      onError: (code) => {
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          addToast('Microphone blocked — allow mic access in your browser');
+          setSettings((prev) => ({ ...prev, wakeEnabled: false }));
+        } else if (code !== 'no-speech' && code !== 'aborted') {
+          addToast(`Voice link: ${code}`);
+        }
+      },
+      onListeningChange: (listening) => {
+        if (listening) setHud('listening');
+        else setHud((current) => (current === 'listening' ? 'idle' : current));
+      },
+    });
+    voiceRef.current = link;
+    return () => {
+      link.stop();
+      voiceRef.current = null;
+    };
+  }, [addToast]);
+
+  useEffect(() => {
+    const link = voiceRef.current;
+    if (!link?.supported) return;
+    if (settings.wakeEnabled && !settingsOpen) {
+      link.startWake(wakeWord);
+      addToast(`Listening for “${wakeWord}”`);
+    } else if (!settings.wakeEnabled) {
+      link.stopDictation();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.wakeEnabled]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) voiceRef.current?.pause();
+      else resumeWakeRef.current();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  /* ---------------------------------------------------------------- boot */
+
+  useEffect(() => {
+    fetchConfig()
+      .then((data) => {
+        setConfig(data);
+        if (data.serverBrain.available) setBrainLabel(data.serverBrain.provider || 'server brain');
+        else setBrainLabel('Honey Core');
+      })
+      .catch(() => setConfig(null));
+  }, []);
+
+  useEffect(() => {
+    if (!config?.sync) return;
+    let cancelled = false;
+    fetchHistory(settingsRef.current.sessionId, settingsRef.current.accessToken).then((data) => {
+      if (cancelled || !data?.messages?.length) return;
+      setMessages((prev) => {
+        if (prev.length) return prev;
+        return data.messages
+          .filter((m) => m.role === 'user' || m.role === 'assistant')
+          .slice(-40)
+          .map((m) => ({
+            id: uid('h'),
+            role: m.role as Message['role'],
+            text: m.content,
+            at: new Date(m.created_at).getTime() || Date.now(),
+            brain: 'synced',
+          }));
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [config?.sync]);
+
+  /* -------------------------------------------------------------- actions */
+
+  const addTimer = useCallback((seconds: number, label?: string) => {
+    const timer: Timer = {
+      id: uid('t'),
+      label: label || `${Math.round(seconds / 60) || seconds} ${seconds >= 60 ? 'min' : 'sec'}`,
+      endsAt: Date.now() + Math.max(1, seconds) * 1000,
+    };
+    setTimers((prev) => [...prev, timer]);
+    addToast(`Timer set · ${timer.label}`);
+  }, [addToast]);
+
+  const runAction = useCallback(
+    (action: Action) => {
+      switch (action.type) {
+        case 'timer':
+          addTimer(action.seconds, action.label);
+          break;
+        case 'note':
+          setSettings((prev) => ({ ...prev, notes: [...prev.notes, action.text].slice(-100) }));
+          addToast('Note filed');
+          cues.done();
+          break;
+        case 'remember':
+          setSettings((prev) => ({
+            ...prev,
+            memory: [...prev.memory, `${action.key}: ${action.value}`].slice(-50),
+          }));
+          addToast('Remembered');
+          break;
+        case 'clearNotes':
+          setSettings((prev) => ({ ...prev, notes: [] }));
+          addToast('Notes wiped');
+          break;
+        case 'open':
+          addToast(`Opening ${action.label || action.url}`);
+          window.open(action.url, '_blank', 'noopener,noreferrer');
+          break;
+        case 'fx':
+          flashFx(action.name);
+          if (action.name === 'houseparty') addToast('House Party Protocol engaged');
+          break;
+        default:
+          break;
+      }
+    },
+    [addTimer, addToast, flashFx],
+  );
+
+  /* -------------------------------------------------------------- digest */
+
+  const closeDigest = useCallback(() => {
+    digestAbortRef.current?.abort();
+    digestAbortRef.current = null;
+    setDigest(null);
+    if (digestUrlRef.current) {
+      URL.revokeObjectURL(digestUrlRef.current);
+      digestUrlRef.current = null;
+    }
+    window.setTimeout(() => resumeWakeRef.current(), 300);
+  }, []);
+
+  const runDigest = useCallback(
+    async ({ force = false, viaVoice = false }: { force?: boolean; viaVoice?: boolean } = {}) => {
+      digestAbortRef.current?.abort();
+      const controller = new AbortController();
+      digestAbortRef.current = controller;
+      const s = settingsRef.current;
+
+      speakerRef.current?.cancel();
+      voiceRef.current?.pause();
+      unlockAudio();
+      setDigest({ status: 'loading', startedAt: Date.now() });
+      cues.wake();
+
+      try {
+        const result = await loadDigest({
+          brain: s.brain,
+          accessToken: s.accessToken,
+          force,
+          signal: controller.signal,
+        });
+
+        const text = digestToMessage(result.meta);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: uid('a'),
+            role: 'assistant',
+            text,
+            at: Date.now(),
+            brain: 'briefing',
+            model: result.meta.model_used || null,
+          },
+        ]);
+
+        let url: string | null = null;
+        if (result.audio && result.audio.size > 0) {
+          url = URL.createObjectURL(result.audio);
+          if (digestUrlRef.current) URL.revokeObjectURL(digestUrlRef.current);
+          digestUrlRef.current = url;
+        }
+
+        setDigest({ status: 'ready', startedAt: Date.now(), meta: result.meta, audioUrl: url });
+
+        if (!url) {
+          addToast('Briefing ready — the brain had no audio');
+          if (viaVoice && s.ttsEnabled && speakerRef.current) {
+            speakerRef.current.enqueue(text.replace(/\s+/g, ' ').slice(0, 900));
+          }
+        }
+      } catch (error: any) {
+        if (error?.name === 'AbortError') return;
+        setDigest({
+          status: 'error',
+          startedAt: Date.now(),
+          error: error?.message || 'Could not assemble the briefing.',
+        });
+        cues.error();
+        buzz([14, 40, 14]);
+      }
+    },
+    [addToast],
+  );
+
+  const onDigestPlaying = useCallback((playing: boolean) => {
+    if (playing) {
+      speakerRef.current?.cancel();
+      voiceRef.current?.pause();
+      setHud('speaking');
+    } else {
+      setHud((current) => (current === 'speaking' ? 'idle' : current));
+      window.setTimeout(() => resumeWakeRef.current(), 700);
+    }
+  }, []);
+
+  const speakDigest = useCallback(() => {
+    if (!digest) return;
+    const text = digestToMessage(digest.meta || {});
+    if (!text) return;
+    unlockAudio();
+    speakerRef.current?.prime();
+    speakerRef.current?.speakNow(text.replace(/\s+/g, ' ').slice(0, 1200));
+  }, [digest]);
+
+  /* ----------------------------------------------------------------- send */
+
+  const send = useCallback(
+    async (raw: string, opts: { viaVoice?: boolean } = {}) => {
+      const text = raw.trim();
+      if (!text || busyRef.current) return;
+
+      if (isBriefingIntent(text)) {
+        setMessages((prev) => [...prev, { id: uid('u'), role: 'user', text, at: Date.now() }]);
+        void runDigest({ force: false, viaVoice: Boolean(opts.viaVoice) });
+        return;
+      }
+
+      unlockAudio();
+      speakerRef.current?.prime();
+      speakerRef.current?.cancel();
+      voiceRef.current?.pause();
+
+      const s = settingsRef.current;
+      const assistantId = uid('a');
+      setMessages((prev) => [
+        ...prev,
+        { id: uid('u'), role: 'user', text, at: Date.now() },
+        { id: assistantId, role: 'assistant', text: '', at: Date.now(), pending: true },
+      ]);
+      setInterim('');
+      setBusy(true);
+      setHud('thinking');
+      cues.send();
+      buzz(9);
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      let accumulated = '';
+      let speakBuffer = '';
+      let model: string | null = null;
+      let provider = 'demo';
+
+      const patch = (value: Partial<Message>) => {
+        setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, ...value } : m)));
+      };
+
+      const flushSpeech = () => {
+        if (!settingsRef.current.ttsEnabled || !speakerRef.current) return;
+        const match = speakBuffer.match(/^([\s\S]{0,240}?[.!?…])(\s|$)/);
+        if (!match) return;
+        const sentence = match[1].trim();
+        speakBuffer = speakBuffer.slice(match[0].length);
+        if (sentence) speakerRef.current.enqueue(sentence);
+      };
+
+      try {
+        await streamChat({
+          messages: [...messages, { id: 'pending', role: 'user', text, at: Date.now() }],
+          brain: s.brain,
+          accessToken: s.accessToken,
+          sessionId: s.sessionId,
+          signal: controller.signal,
+          context: {
+            address: s.address || 'sir',
+            localTime: new Date().toISOString(),
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            platform: (navigator as any).userAgentData?.platform || navigator.platform || 'handset',
+            network:
+              (navigator as any).connection?.effectiveType || (navigator.onLine ? 'online' : 'offline'),
+            battery: batteryRef.current,
+            notes: s.notes,
+            memory: s.memory,
+          },
+          onEvent: (event) => {
+            switch (event.type) {
+              case 'meta':
+                provider = event.brain.provider;
+                model = event.brain.model;
+                setBrainLabel(event.brain.label || event.brain.provider);
+                break;
+              case 'delta': {
+                accumulated += event.text;
+                speakBuffer += event.text;
+                patch({ text: accumulated, pending: true });
+                flushSpeech();
+                break;
+              }
+              case 'action':
+                runAction(event.action);
+                break;
+              case 'error':
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: uid('s'),
+                    role: 'system',
+                    text: `${event.provider || 'brain'} unreachable — ${event.message}`,
+                    at: Date.now(),
+                    error: true,
+                  },
+                ]);
+                cues.error();
+                break;
+              case 'done': {
+                const finalText = (event.text || accumulated).trim();
+                patch({ text: finalText, pending: false, brain: event.brain, model: event.model });
+                accumulated = finalText;
+                break;
+              }
+              default:
+                break;
+            }
+          },
+        });
+
+        if (settingsRef.current.ttsEnabled && speakerRef.current) {
+          const tail = speakBuffer.trim();
+          speakBuffer = '';
+          if (tail) speakerRef.current.enqueue(tail);
+        }
+
+        patch({ pending: false, brain: provider === 'demo' ? 'honey core' : provider, model });
+        setHud(speakerRef.current?.speaking ? 'speaking' : 'idle');
+      } catch (error: any) {
+        if (error?.name === 'AbortError') {
+          patch({ pending: false, text: accumulated || '(interrupted)' });
+        } else {
+          setMessages((prev) => [
+            ...prev.filter((m) => m.id !== assistantId),
+            {
+              id: uid('s'),
+              role: 'system',
+              text: error?.message || 'Link failure. Is Honey Core running?',
+              at: Date.now(),
+              error: true,
+            },
+          ]);
+          setHud('error');
+          cues.error();
+          buzz([16, 40, 16]);
+          window.setTimeout(() => setHud('idle'), 2600);
+        }
+      } finally {
+        abortRef.current = null;
+        setBusy(false);
+        if (!speakerRef.current?.speaking) {
+          window.setTimeout(() => resumeWakeRef.current(), 900);
+        }
+      }
+    },
+    [messages, runAction, runDigest],
+  );
+
+  sendRef.current = (text: string) => {
+    void send(text, { viaVoice: true });
+  };
+
+  /* -------------------------------------------------------------- mic UI */
+
+  const toggleMic = useCallback(() => {
+    unlockAudio();
+    speakerRef.current?.prime();
+    if (speakerRef.current?.speaking) {
+      speakerRef.current.cancel();
+      setHud('idle');
+      return;
+    }
+    const link = voiceRef.current;
+    if (!link) {
+      addToast('No voice engine in this browser — type instead');
+      return;
+    }
+    if (!link.supported) {
+      addToast('Speech input needs Chrome, Edge or Android — typing still works');
+      return;
+    }
+    if (busyRef.current) {
+      abortRef.current?.abort();
+      addToast('Interrupted');
+      return;
+    }
+
+    if (link.activeMode === 'dictate') {
+      link.stopDictation();
+      setHud('idle');
+      return;
+    }
+    cues.wake();
+    buzz(14);
+    link.startDictation();
+    setHud('listening');
+  }, [addToast]);
+
+  const stopSpeaking = useCallback(() => {
+    speakerRef.current?.cancel();
+    setHud('idle');
+    window.setTimeout(() => resumeWakeRef.current(), 300);
+  }, []);
+
+  const toggleWake = useCallback(() => {
+    unlockAudio();
+    const next = !settingsRef.current.wakeEnabled;
+    setSettings((prev) => ({ ...prev, wakeEnabled: next }));
+    addToast(next ? `Wake word armed — say “${wakeWord}”` : 'Wake word disarmed');
+    if (next && !speechSupported()) addToast('This browser cannot listen; try Chrome on Android');
+  }, [addToast, wakeWord]);
+
+  /* -------------------------------------------------------------- timers */
+
+  useEffect(() => {
+    if (!timers.some((t) => !t.done)) return;
+    const interval = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(interval);
+  }, [timers]);
+
+  useEffect(() => {
+    const due = timers.filter((t) => !t.done && t.endsAt <= now);
+    if (!due.length) return;
+    setTimers((prev) => prev.map((t) => (due.some((d) => d.id === t.id) ? { ...t, done: true } : t)));
+    cues.alarm();
+    buzz([60, 80, 60, 80, 120]);
+    addToast('⏱ Timer complete');
+    if (settingsRef.current.ttsEnabled && speakerRef.current) {
+      speakerRef.current.enqueue(`Timer complete, ${settingsRef.current.address || 'sir'}.`);
+    }
+    const ids = due.map((t) => t.id);
+    window.setTimeout(() => setTimers((prev) => prev.filter((t) => !ids.includes(t.id))), 20_000);
+  }, [now, timers, addToast]);
+
+  /* ---------------------------------------------------------- misc hooks */
+
+  useEffect(() => {
+    const nav = navigator as any;
+    if (nav.getBattery) {
+      nav.getBattery().then((battery: any) => {
+        batteryRef.current = Math.round(battery.level * 100);
+      }).catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const handler = (event: any) => {
+      event.preventDefault();
+      setInstallEvent(event);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      digestAbortRef.current?.abort();
+      voiceRef.current?.stop();
+      speakerRef.current?.cancel();
+      if (digestUrlRef.current) URL.revokeObjectURL(digestUrlRef.current);
+    },
+    [],
+  );
+
+  /* ------------------------------------------------------------- render */
+
+  const onInstall = useCallback(async () => {
+    if (!installEvent) return;
+    installEvent.prompt();
+    const choice = await installEvent.userChoice;
+    if (choice?.outcome === 'accepted') addToast('Honey installed');
+    setInstallEvent(null);
+  }, [installEvent, addToast]);
+
+  const clearConversation = useCallback(() => {
+    abortRef.current?.abort();
+    speakerRef.current?.cancel();
+    setMessages([]);
+    clearLog();
+    if (config?.sync) void deleteHistory(settingsRef.current.sessionId, settingsRef.current.accessToken);
+    addToast('Conversation cleared');
+  }, [addToast, config?.sync]);
+
+  const hint = settings.wakeEnabled
+    ? busy
+      ? 'Hold tight'
+      : `Say “${wakeWord}” or tap the reactor`
+    : voiceReady
+      ? 'Tap the reactor to speak'
+      : 'Type your command';
+
+  const brainShort = brainLabel === 'Honey Core' || brainLabel === 'demo' ? 'Core' : brainLabel;
+  const linked = Boolean(config?.serverBrain.available) || settings.brain.provider !== 'demo';
+  const wakeOn = settings.wakeEnabled;
+
+  return (
+    <div className="app">
+      <div className="bg-grid" aria-hidden />
+      <div className="bg-honey" aria-hidden />
+      <div className={`reactor-zone-aura ${fx ? 'fx' : ''}`} aria-hidden />
+
+      <div className="bg-scanlines" aria-hidden />
+      <div className="bg-vignette" aria-hidden />
+
+      <header className="hud-head">
+        <div className="brand">
+          <div className="brand-mark">
+            <HexGlyph className="glyph" />
+            <span>HONEY</span>
+          </div>
+          <div className="brand-sub">OpenJarvis handset link</div>
+        </div>
+        <div className="head-right">
+          <button
+            type="button"
+            className={`chip ${wakeOn ? 'live' : 'off'}`}
+            onClick={toggleWake}
+            aria-pressed={wakeOn}
+            aria-label={wakeOn ? 'Disarm wake word' : 'Arm wake word'}
+          >
+            <i className="dot" />
+            {wakeOn ? 'Wake' : 'Wake off'}
+          </button>
+          <span className={`chip ${linked ? 'live' : 'warn'}`} title={`Brain: ${brainLabel}`}>
+            <i className="dot" />
+            {brainShort.length > 10 ? `${brainShort.slice(0, 10)}…` : brainShort}
+          </span>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => void runDigest({ force: false })}
+            aria-label="Morning briefing"
+            title="Morning briefing"
+          >
+            <SunriseIcon size={19} />
+          </button>
+          <button type="button" className="icon-btn" onClick={() => setSettingsOpen(true)} aria-label="Settings">
+            <GearIcon />
+          </button>
+        </div>
+      </header>
+
+      <main className="stage">
+        <div style={{ paddingTop: 4 }}>
+          <Reactor state={hud} onClick={toggleMic} compact={messages.length > 0} label={`Tap reactor · say “${wakeWord}”`} />
+        </div>
+
+        <Transcript
+          messages={messages}
+          busy={busy}
+          interim={interim}
+          onQuick={(text) => void send(text)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          wakeWord={wakeWord}
+          voiceSupported={voiceReady}
+        />
+      </main>
+
+      {timers.length > 0 && (
+        <div className="timer-strip">
+          {timers.map((timer) => {
+            const remaining = Math.max(0, Math.ceil((timer.endsAt - now) / 1000));
+            return (
+              <span key={timer.id} className={`timer-pill ${timer.done ? 'done' : ''}`}>
+                {timer.done ? '◉ Complete' : `⏱ ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`}
+                <span style={{ opacity: 0.6 }}>{timer.label}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss timer"
+                  onClick={() => setTimers((prev) => prev.filter((t) => t.id !== timer.id))}
+                >
+                  ✕
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {digest && (
+        <div className="digest-dock">
+          <DigestPlayer
+            view={digest}
+            onClose={closeDigest}
+            onRetry={() => void runDigest({ force: true })}
+            onSpeakText={speakDigest}
+            onPlayingChange={onDigestPlaying}
+          />
+        </div>
+      )}
+
+      <Composer
+        onSend={(text) => void send(text)}
+        onMic={toggleMic}
+        onStop={stopSpeaking}
+        listening={hud === 'listening'}
+        speaking={hud === 'speaking'}
+        busy={busy}
+        ttsEnabled={settings.ttsEnabled}
+        onToggleTts={() => setSettings((prev) => ({ ...prev, ttsEnabled: !prev.ttsEnabled }))}
+        hint={hint}
+      />
+
+      <SettingsPanel
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        settings={settings}
+        update={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+        config={config}
+        voices={voices}
+        speechReady={voiceReady}
+        onTestVoice={() => {
+          unlockAudio();
+          speakerRef.current?.prime();
+          speakerRef.current?.speakNow(
+            `All systems nominal, ${settings.address || 'sir'}. Voice link is live and the reactor is holding steady.`,
+          );
+        }}
+        onClearConversation={clearConversation}
+        onForgetNotes={() => {
+          setSettings((prev) => ({ ...prev, notes: [], memory: [] }));
+          addToast('Memory wiped');
+        }}
+        canInstall={Boolean(installEvent)}
+        onInstall={() => void onInstall()}
+      />
+
+      <div className="toasts">
+        {toasts.map((toast) => (
+          <div className="toast" key={toast.id}>
+            {toast.text}
+          </div>
+        ))}
+      </div>
+
+      {!booted && (
+        <Boot
+          linked={linked}
+          brainLabel={brainLabel}
+          wakeWord={wakeWord}
+          onDone={() => {
+            markBooted();
+            setBooted(true);
+          }}
+        />
+      )}
+    </div>
+  );
+}

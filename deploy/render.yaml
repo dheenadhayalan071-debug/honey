@@ -1,0 +1,32 @@
+# Render Blueprint for Honey Core (the app + API bridge).
+#
+# Push this repo to GitHub, then:
+#   https://dashboard.render.com/blueprint/new?repo=<your-repo>
+#
+# Honey is stateless; all history lives on the phone (or in Supabase).
+services:
+  - type: web
+    name: honey
+    runtime: node
+    plan: starter
+    region: oregon
+    buildCommand: npm install && npm run build
+    startCommand: node server/index.js
+    healthCheckPath: /api/health
+    envVars:
+      # Locks the API to devices that know the token. Copy the generated value
+      # into Honey → Settings → Access.
+      - key: HONEY_ACCESS_TOKEN
+        generateValue: true
+      # Your OpenJarvis server (see deploy/openjarvis/README.md).
+      - key: OPENJARVIS_URL
+        sync: false
+      - key: OPENJARVIS_API_KEY
+        sync: false
+      - key: OPENJARVIS_MODEL
+        sync: false
+      # Optional hosted-brain fallback if OpenJarvis isn't up yet.
+      - key: HONEY_PROVIDER
+        sync: false
+      - key: HONEY_API_KEY
+        sync: false

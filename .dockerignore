@@ -1,0 +1,9 @@
+node_modules
+web/dist
+.git
+.github
+.vercel
+*.log
+assets
+docs
+deploy

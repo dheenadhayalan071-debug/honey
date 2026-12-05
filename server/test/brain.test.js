@@ -1,0 +1,135 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { demoReply } from '../brain/demo.js';
+import { resolveBrain, streamChat } from '../brain/providers.js';
+
+const ctx = {
+  address: 'sir',
+  localTime: '2026-12-05T04:30:00.000Z',
+  timezone: 'Asia/Kolkata',
+  notes: ['buy arc reactor parts'],
+  memory: [],
+};
+
+function upstream(handler) {
+  return new Promise((resolve) => {
+    const server = http.createServer(handler);
+    server.listen(0, '127.0.0.1', () => {
+      resolve({ server, url: `http://127.0.0.1:${server.address().port}` });
+    });
+  });
+}
+
+test('demo core answers the time in the caller timezone', () => {
+  const reply = demoReply('what time is it?', ctx);
+  assert.match(reply.text, /10:00/);
+});
+
+test('demo core does arithmetic', () => {
+  assert.match(demoReply("what's 12 times 7", ctx).text, /84/);
+  assert.match(demoReply('what is 15% of 240', ctx).text, /36/);
+});
+
+test('a spoken wake word does not break intent matching', () => {
+  assert.match(demoReply('honey what is 12 times 7', ctx).text, /84/);
+  const timer = demoReply('Honey, set a timer for 5 minutes', ctx);
+  assert.equal(timer.actions?.[0]?.seconds, 300);
+});
+
+test('demo core emits timer actions', () => {
+  const reply = demoReply('set a timer for 5 minutes', ctx);
+  assert.equal(reply.actions?.[0]?.type, 'timer');
+  assert.equal(reply.actions[0].seconds, 300);
+});
+
+test('demo core emits note actions and reads notes back', () => {
+  const reply = demoReply('note that the suit needs a polish', ctx);
+  assert.equal(reply.actions?.[0]?.type, 'note');
+  assert.match(reply.actions[0].text, /suit/);
+  assert.match(demoReply('what are my notes', ctx).text, /arc reactor parts/);
+});
+
+test('demo core admits its limits instead of hallucinating weather', () => {
+  assert.match(demoReply('what is the weather tomorrow', ctx).text, /OpenJarvis|live line/i);
+});
+
+test('openjarvis brain is resolved from a phone-supplied endpoint', () => {
+  const brain = resolveBrain({
+    brain: { provider: 'openjarvis', baseUrl: 'https://jarvis.example.com/', apiKey: 'k' },
+  });
+  assert.equal(brain.kind, 'openai');
+  assert.equal(brain.baseUrl, 'https://jarvis.example.com');
+  assert.equal(brain.source, 'phone');
+});
+
+test('streaming chat consumes OpenAI-style SSE (OpenJarvis contract)', async () => {
+  let seenAuth = '';
+  const seenPaths = [];
+  const { server, url } = await upstream((req, res) => {
+    seenAuth = req.headers.authorization || '';
+    seenPaths.push(req.url);
+    if (req.url === '/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'qwen3:8b' }] }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'All systems' } }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: ' nominal.' } }] })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+
+  try {
+    let streamed = '';
+    const result = await streamChat({
+      brain: {
+        provider: 'openjarvis',
+        kind: 'openai',
+        label: 'OpenJarvis',
+        baseUrl: url,
+        apiKey: 'secret-key',
+        model: '',
+        temperature: 0.5,
+      },
+      messages: [
+        { role: 'system', content: 'you are honey' },
+        { role: 'user', content: 'status' },
+      ],
+      signal: new AbortController().signal,
+      onDelta: (chunk) => {
+        streamed += chunk;
+      },
+    });
+
+    assert.equal(streamed, 'All systems nominal.');
+    assert.equal(result.text, 'All systems nominal.');
+    assert.equal(result.model, 'qwen3:8b');
+    assert.ok(seenPaths.includes('/models'), 'model list is auto-detected');
+    assert.ok(seenPaths.includes('/chat/completions'));
+    assert.equal(seenAuth, 'Bearer secret-key');
+  } finally {
+    server.close();
+  }
+});
+
+test('brain errors surface as friendly messages', async () => {
+  const { server, url } = await upstream((_req, res) => {
+    res.writeHead(401, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ detail: 'Invalid API key' }));
+  });
+  try {
+    await assert.rejects(
+      streamChat({
+        brain: { provider: 'openai', kind: 'openai', label: 'OpenAI', baseUrl: url, apiKey: 'bad', model: 'gpt-4o-mini' },
+        messages: [{ role: 'user', content: 'hi' }],
+        signal: new AbortController().signal,
+        onDelta: () => {},
+      }),
+      /rejected the key/i,
+    );
+  } finally {
+    server.close();
+  }
+});
