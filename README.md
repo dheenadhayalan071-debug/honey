@@ -1,1 +1,232 @@
-# honey
+# H O N E Y
+
+**A voice-first, Stark-grade personal assistant for your phone — built on [OpenJarvis](https://github.com/open-jarvis/OpenJarvis).**
+
+Say *"Honey"*, ask, and get an answer out loud. Iron Man HUD, installable app,
+runs from your home screen with no app store, no account, and — if you host the
+brain yourself — no data leaving your network.
+
+```
+   ┌──────────────────────────┐        ┌──────────────────────────┐
+   │  📱 Honey (PWA)          │  HTTPS │  🧠 OpenJarvis           │
+   │  phone, offline shell    │ ─────▶ │  FastAPI, OpenAI-        │
+   │  voice in / voice out    │        │  compatible /v1/chat     │
+   │  wake word: "honey"      │ ◀───── │  models, tools, agents   │
+   └──────────────────────────┘ tokens └──────────────────────────┘
+                 │
+                 │  same-origin /api
+                 ▼
+        Honey Core (Node) — persona, streaming SSE, provider
+        adapters, rate limits, optional Supabase history
+```
+
+- **Voice-first.** Wake word, push-to-talk, spoken replies with a British-accented
+  voice when the device has one. Text always available as a fallback.
+- **Actually useful offline.** The bundled Honey Core answers time, maths, timers,
+  notes, dice and protocol banter with zero keys and zero network.
+- **One brain away from Jarvis.** Point it at your OpenJarvis endpoint (Render,
+  VPS, laptop + tunnel) or drop in an OpenAI / Groq / OpenRouter / Gemini /
+  Anthropic / Ollama key.
+- **Installable.** Web app manifest + service worker → *Add to Home Screen* gives a
+  full-screen, offline-capable app on iOS and Android.
+- **Cloud-ready.** One-command Vercel deploy for the app, Docker compose for the
+  full Ollama + OpenJarvis + Honey stack, Render blueprints for both halves.
+
+---
+
+## Quick start (2 minutes, no keys)
+
+```bash
+npm install
+npm run dev            # http://localhost:3000
+```
+
+Open it, tap the reactor, allow the microphone, and say:
+
+| Say | What happens |
+| --- | --- |
+| *"Honey, status report"* | Battery, network, clock, link state |
+| *"Honey, what's 12 times 7… percent of 240"* | Arithmetic on the offline core |
+| *"Honey, set a timer for 5 minutes"* | Countdown pill, alarm, spoken announcement |
+| *"Honey, note that the suit needs a polish"* | Filed to notes, readable later |
+| *"Honey, house party protocol"* | You'll see |
+
+No microphone? Type. No voice engine in your browser? Type. It all works.
+
+### Production build / installable app
+
+```bash
+npm run build && npm start    # http://localhost:3000, service worker live
+```
+
+Chrome will offer **Install**; iOS Safari → Share → *Add to Home Screen*.
+
+> Microphones require a secure context: `https://…` or `localhost`. A tunnel
+> (Cloudflare, ngrok) or any HTTPS deploy satisfies this; a bare LAN IP does not.
+
+---
+
+## Connect the real brain
+
+### 1. Host OpenJarvis
+
+Three recipes, all documented in [`deploy/openjarvis/README.md`](deploy/openjarvis/README.md):
+
+| Recipe | Time | Notes |
+| --- | --- | --- |
+| **Render blueprint** (no GPU) | ~10 min | Uses the `cloud` engine + `gpt-4o-mini`. Free tier sleeps. |
+| **Docker + Ollama** on your own box | ~20 min | Fully private, GPU optional: `cd deploy && docker compose up -d --build` |
+| **Laptop + tunnel** | ~5 min | `jarvis serve` + `cloudflared tunnel`. Nothing leaves your machine. |
+
+You'll finish with an **API root** (e.g. `https://my-jarvis.onrender.com`) and an
+**`OPENJARVIS_API_KEY`**. Verify both:
+
+```bash
+./scripts/check-brain.sh https://my-jarvis.onrender.com "$OPENJARVIS_API_KEY"
+```
+
+### 2. Point Honey at it
+
+**From the phone:** ⚙ → Brain → **OpenJarvis** → paste endpoint + key → **Test link**.
+
+**Or lock it down on the server** (recommended): set `OPENJARVIS_URL` and
+`OPENJARVIS_API_KEY` in `.env`, then choose **Server default** on the phone. The
+OpenJarvis key then never touches the browser.
+
+Honey auto-detects the model from `/v1/models`; override it in Settings if you
+want a specific one.
+
+---
+
+## Deploy Honey Core to the cloud
+
+### Vercel (app + API)
+
+```bash
+npm i -g vercel
+vercel                  # preview
+vercel --prod           # production
+```
+
+`vercel.json` builds the PWA to `web/dist` and routes `/api/*` to `api/index.js`.
+Set `HONEY_ACCESS_TOKEN` and `OPENJARVIS_*` in **Project → Settings → Environment
+Variables**.
+
+### Render
+
+[`deploy/render.yaml`](deploy/render.yaml) is a blueprint with a generated access
+token and blank OpenJarvis fields.
+
+### Any VPS
+
+```bash
+docker build -f deploy/honey/Dockerfile -t honey .
+docker run -d -p 3000:3000 --env-file .env honey
+```
+
+---
+
+## Configure
+
+Copy `.env.example` → `.env`. Everything is optional.
+
+| Variable | Purpose |
+| --- | --- |
+| `HONEY_ACCESS_TOKEN` | Shared secret; the phone must send it (Settings → Access) |
+| `HONEY_WAKE_WORD` | Wake phrase (default `honey`) |
+| `OPENJARVIS_URL` / `OPENJARVIS_API_KEY` / `OPENJARVIS_MODEL` | Your brain |
+| `HONEY_PROVIDER` / `HONEY_API_KEY` / `HONEY_MODEL` | Hosted provider instead of OpenJarvis |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Optional cross-device history |
+| `HONEY_CHAT_PER_MINUTE` | Per-IP rate limit (default 40) |
+
+The phone also stores, locally: chosen brain, key, persona address ("sir"), voice,
+rate, wake-word preference, notes and memory. Nothing is stored server-side except
+optional Supabase history.
+
+---
+
+## How it works
+
+```
+web/            React 19 + Vite PWA
+  src/App.tsx       state machine: idle → listening → thinking → speaking
+  src/lib/speech.ts wake-word listener (auto-restart) + TTS queue
+  src/components/   arc reactor, transcript, composer, settings
+server/         Honey Core (Node, ESM)
+  brain/providers.js  OpenAI-compatible + Anthropic adapters, SSE parsing
+  brain/persona.js    the system prompt + local intent detection
+  brain/demo.js       offline engine (time, maths, timers, notes, dice)
+  routes/chat.js      POST /api/chat → text/event-stream
+  routes/jarvis.js    allow-listed tunnel to /v1/*, digest, research
+api/index.js    Vercel serverless entry
+deploy/         Dockerfile, compose stack, Render blueprints, Supabase schema
+```
+
+`POST /api/chat` streams four frame types:
+
+```jsonc
+{ "type": "meta",   "brain": { "provider": "openjarvis", "model": "qwen3:8b" } }
+{ "type": "delta",  "text": "All systems " }
+{ "type": "action", "action": { "type": "timer", "seconds": 300 } }
+{ "type": "done",   "text": "All systems nominal." }
+```
+
+Actions are executed **on the phone** (timers, notes, memory, opening links), so
+the HUD stays responsive even with a slow model. If the brain fails, Honey says so
+and answers from the offline core rather than showing a dead screen.
+
+Full details: [`docs/architecture.md`](docs/architecture.md).
+
+---
+
+## Voice notes
+
+- Wake-word listening is **Chrome / Edge / Android** (Web Speech API). iOS Safari
+  supports dictation via the mic button but is less reliable at continuous
+  listening — the app degrades gracefully to tap-to-talk and typing.
+- Speech recognition in Chrome is performed by Google's speech service; audio from
+  the mic does not go through Honey Core.
+- While Honey speaks, the mic pauses to avoid feedback, then re-arms ~0.5s after
+  the last sentence.
+- `prefers-reduced-motion` disables the reactor animation; the UI stays fully
+  usable.
+
+---
+
+## Security
+
+- Nothing is public by default: set `HONEY_ACCESS_TOKEN` before exposing Honey to
+  the internet. `/api/health` and `/api/system/config` stay open for probes and
+  never contain keys.
+- Provider keys are held either on the server (`HONEY_*`) or on the phone; the
+  browser relays them only to its own origin.
+- The OpenJarvis tunnel is allow-listed (`/v1/models`, `/v1/chat/completions`,
+  `/v1/info`, digest, research, health) — it is not an open proxy.
+- Per-IP rate limiting on `/api/chat`; request bodies capped at 128 kB.
+- Conversation history is local unless you explicitly enable Supabase.
+
+---
+
+## Development
+
+```bash
+npm run dev      # Express + Vite middleware on one port (preview-safe)
+npm run build    # PWA → web/dist
+npm start        # production server
+npm test         # 13 backend tests, incl. mock OpenJarvis SSE upstream
+npx tsc --noEmit -p web/tsconfig.json
+```
+
+---
+
+## Roadmap
+
+- [ ] Native wrapper (Expo) sharing the same API
+- [ ] OpenJarvis morning-digest audio playback in the HUD
+- [ ] On-device wake-word model (Porcupine/ONNX) for iOS parity
+- [ ] Multi-user profiles with per-device tokens
+
+---
+
+Built on [OpenJarvis](https://github.com/open-jarvis/OpenJarvis) (Apache-2.0).
+Honey is Apache-2.0 too. Not affiliated with Marvel; the reactor is just very cool.

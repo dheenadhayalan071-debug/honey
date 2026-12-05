@@ -1,0 +1,12 @@
+node_modules/
+web/dist/
+dist/
+.env
+.env.local
+.env.*.local
+*.log
+.DS_Store
+.vercel
+coverage/
+__pycache__/
+.arena/

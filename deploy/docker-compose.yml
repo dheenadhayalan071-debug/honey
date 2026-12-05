@@ -1,0 +1,78 @@
+# Full cloud stack on one box: Ollama (models) + OpenJarvis (brain) + Honey (app).
+#
+#   cd deploy
+#   export OPENJARVIS_API_KEY="$(openssl rand -hex 32)"
+#   export HONEY_ACCESS_TOKEN="$(openssl rand -hex 24)"
+#   docker compose up -d --build
+#   open http://<server-ip>:3000
+#
+# On a GPU host the OpenJarvis image picks up CUDA automatically; without one it
+# runs on CPU (slower, still fine for chat-sized models).
+name: honey
+
+services:
+  ollama:
+    image: ollama/ollama:0.30.10@sha256:bfc9c6d53cc6989aa5131a6fde6b162b2802d4d337657f3253b5f69579bddeee
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ['CMD', 'ollama', 'list']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  openjarvis:
+    build:
+      context: https://github.com/open-jarvis/OpenJarvis.git#main
+      dockerfile: deploy/docker/Dockerfile
+    environment:
+      OPENJARVIS_ENGINE_DEFAULT: ollama
+      OLLAMA_HOST: http://ollama:11434
+      OPENJARVIS_API_KEY: ${OPENJARVIS_API_KEY:?Set OPENJARVIS_API_KEY before starting}
+      OPENJARVIS_HOME: /home/openjarvis/.openjarvis
+    volumes:
+      - openjarvis-state:/home/openjarvis/.openjarvis
+    depends_on:
+      ollama:
+        condition: service_healthy
+    expose:
+      - '8000'
+    restart: unless-stopped
+
+  honey:
+    build:
+      context: ..
+      dockerfile: deploy/honey/Dockerfile
+    ports:
+      - '3000:3000'
+    environment:
+      OPENJARVIS_URL: http://openjarvis:8000
+      OPENJARVIS_API_KEY: ${OPENJARVIS_API_KEY}
+      HONEY_ACCESS_TOKEN: ${HONEY_ACCESS_TOKEN:-}
+      HONEY_WAKE_WORD: ${HONEY_WAKE_WORD:-honey}
+      # Optional hosted brain fallback (leave blank to stay fully local)
+      HONEY_PROVIDER: ${HONEY_PROVIDER:-}
+      HONEY_API_KEY: ${HONEY_API_KEY:-}
+      HONEY_MODEL: ${HONEY_MODEL:-}
+    depends_on:
+      - openjarvis
+    restart: unless-stopped
+
+  # Optional: HTTPS in front of everything. Point a DNS record at this box and
+  # set DOMAIN, then use the :80/:443 service instead of :3000.
+  # caddy:
+  #   image: caddy:2-alpine
+  #   ports: ['80:80', '443:443']
+  #   environment:
+  #     DOMAIN: ${DOMAIN:?set DOMAIN}
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - caddy-data:/data
+  #   depends_on: [honey]
+  #   restart: unless-stopped
+
+volumes:
+  ollama-models:
+  openjarvis-state:
