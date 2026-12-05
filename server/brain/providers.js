@@ -298,13 +298,18 @@ export function scoreModel(id = '') {
 
   const params = name.match(/(\d+(?:\.\d+)?)\s*b\b/);
   if (params) score += Math.min(6, Math.log10(Math.max(1, Number(params[1]))) * 2);
-  if (/reasoning|thinking|r1/.test(name)) score += 3;
   if (/mini|nano|tiny|small|lite/.test(name)) score -= 6;
 
   // Auto-selection should land on the strongest model a normal budget can run,
   // not the priciest line item on the invoice. Opus / ultra / preview builds stay
   // selectable by name — they just have to be chosen on purpose.
   if (/opus|ultra|preview|experimental/.test(name)) score -= 6;
+
+  // This is a voice assistant: a model that thinks for 40 seconds before its
+  // first word is a broken assistant, however clever the answer. Reasoning
+  // models (o-series, gpt-5 non-mini, r1, *-thinking) are opt-in by name.
+  if (/reasoning|thinking|-r1\b|deepseek-r1/.test(name)) score -= 8;
+  if (/(^|\/)o[134](-|\b)|(^|\/)gpt[-_. ]?5(?![-_. ]?mini)/.test(name)) score -= 8;
 
   // Variant suffixes fragment one model across many ids: prefer the base id, and
   // prefer the paid (steadier, no rate-limit queue) entry over `:free`.

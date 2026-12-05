@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ProviderSpec, ServerConfig, Settings } from '../lib/types';
 import { testBrain } from '../lib/api';
-import { CloseIcon, DownloadIcon, SpeakerIcon } from './Icons';
+import { BackIcon, CloseIcon, DownloadIcon, SpeakerIcon } from './Icons';
 
 interface SettingsPanelProps {
   open: boolean;
@@ -123,6 +123,10 @@ export function SettingsPanel({
           <i />
         </div>
         <div className="sheet-head">
+          <button type="button" className="sheet-back" onClick={onClose} aria-label="Back to Honey">
+            <BackIcon />
+            <span>Home</span>
+          </button>
           <h2>Systems panel</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close settings">
             <CloseIcon />

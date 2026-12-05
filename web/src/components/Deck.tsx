@@ -16,7 +16,7 @@ import {
   isJarvisLinked,
 } from '../lib/openjarvis';
 import type { ServerConfig, Settings } from '../lib/types';
-import { CloseIcon, SearchIcon } from './Icons';
+import { BackIcon, CloseIcon, SearchIcon } from './Icons';
 
 interface DeckProps {
   open: boolean;
@@ -142,6 +142,10 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
           <i />
         </div>
         <div className="sheet-head">
+          <button type="button" className="sheet-back" onClick={onClose} aria-label="Back to Honey">
+            <BackIcon />
+            <span>Home</span>
+          </button>
           <h2>Command deck</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close command deck">
             <CloseIcon />
@@ -174,10 +178,12 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
 
         <div className="sheet-body">
           {!linked && (
-            <div className="deck-note warn">
-              <strong>OpenJarvis not linked.</strong> The catalogue below is what the server exposes once connected.
+            <div className="deck-note">
+              <strong>OpenJarvis is not linked.</strong> Chat still works on your brain
+              {config?.serverBrain.available ? ` (${config.serverBrain.provider})` : ''}. Research, agents and the
+              briefing agent are the parts that need an OpenJarvis host.
               <button type="button" className="link" onClick={onOpenSettings}>
-                Link a brain
+                Brain settings
               </button>
             </div>
           )}
