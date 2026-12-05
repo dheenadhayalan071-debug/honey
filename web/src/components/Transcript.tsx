@@ -11,6 +11,7 @@ interface TranscriptProps {
   onOpenDeck: () => void;
   wakeWord: string;
   voiceSupported: boolean;
+  address: string;
 }
 
 const SECONDARY_ACTIONS = [
@@ -70,6 +71,7 @@ export function Transcript({
   onOpenDeck,
   wakeWord,
   voiceSupported,
+  address,
 }: TranscriptProps) {
   const endRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -95,7 +97,9 @@ export function Transcript({
             <i className="dot" />
             Honey core online
           </div>
-          <h2>{greeting()}, sir.</h2>
+          <h2>
+            {greeting()}, {address}.
+          </h2>
           <p>
             {voiceSupported
               ? `Tap the reactor and speak, or switch the mic on and say “${wakeWord}”.`

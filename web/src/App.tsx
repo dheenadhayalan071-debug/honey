@@ -868,6 +868,7 @@ export default function App() {
           onOpenDeck={() => setDeckOpen(true)}
           wakeWord={wakeWord}
           voiceSupported={voiceReady}
+          address={settings.address || 'sir'}
         />
       </main>
 
