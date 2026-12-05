@@ -131,18 +131,27 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
         </div>
 
         <div className="deck-tabs" role="tablist" aria-label="Deck sections">
-          {TABS.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === entry.id}
-              className={`deck-tab ${tab === entry.id ? 'active' : ''}`}
-              onClick={() => setTab(entry.id)}
-            >
-              {entry.label}
-            </button>
-          ))}
+          {TABS.map((entry) => {
+            const count =
+              entry.id === 'agents'
+                ? registered.length || AGENTS.length
+                : entry.id === 'skills'
+                  ? visibleSkills.length
+                  : 0;
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === entry.id}
+                className={`deck-tab ${tab === entry.id ? 'active' : ''}`}
+                onClick={() => setTab(entry.id)}
+              >
+                {entry.label}
+                {count > 0 && <span className="tab-count">{count}</span>}
+              </button>
+            );
+          })}
         </div>
 
         <div className="sheet-body">

@@ -3,7 +3,7 @@ import { Boot } from './components/Boot';
 import { Composer } from './components/Composer';
 import { DigestPlayer, type DigestView } from './components/DigestPlayer';
 import { Deck } from './components/Deck';
-import { GearIcon, GridIcon, HexGlyph, SunriseIcon } from './components/Icons';
+import { GearIcon, GridIcon, HexGlyph, PowerIcon, SunriseIcon } from './components/Icons';
 import { Reactor } from './components/Reactor';
 import { SettingsPanel } from './components/SettingsPanel';
 import { Transcript } from './components/Transcript';
@@ -818,23 +818,23 @@ export default function App() {
         <div className="head-right">
           <button
             type="button"
-            className={`chip ${wakeOn ? 'live' : 'off'}`}
+            className={`icon-btn wake ${wakeOn ? 'on' : ''}`}
             onClick={toggleWake}
             aria-pressed={wakeOn}
-            aria-label={wakeOn ? 'Disarm wake word' : 'Arm wake word'}
+            aria-label={wakeOn ? `Wake word armed — listening for “${wakeWord}”` : 'Arm wake word'}
+            title={wakeOn ? `Listening for “${wakeWord}”` : 'Wake word off'}
           >
-            <i className="dot" />
-            {wakeOn ? 'Wake' : 'Wake off'}
+            <PowerIcon />
           </button>
           <button
             type="button"
-            className={`chip ${linked ? 'live' : 'warn'}`}
+            className={`chip brain ${linked ? 'live' : 'warn'}`}
             title={`Brain: ${brainLabel} — open the command deck`}
             onClick={() => setDeckOpen(true)}
-            aria-label="Open command deck"
+            aria-label={`Brain: ${brainLabel}. Open the command deck.`}
           >
             <i className="dot" />
-            {brainShort.length > 10 ? `${brainShort.slice(0, 10)}…` : brainShort}
+            <span className="chip-text">{brainShort}</span>
           </button>
           <button type="button" className="icon-btn head-deck" onClick={() => setDeckOpen(true)} aria-label="Command deck">
             <GridIcon size={19} />
@@ -865,6 +865,7 @@ export default function App() {
           interim={interim}
           onQuick={(text) => void send(text)}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenDeck={() => setDeckOpen(true)}
           wakeWord={wakeWord}
           voiceSupported={voiceReady}
         />

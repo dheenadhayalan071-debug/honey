@@ -74,7 +74,6 @@ export function Composer({ onSend, onMic, onStop, listening, speaking, busy, tts
           className={`icon-btn ${ttsEnabled ? '' : 'bad'}`}
           onClick={onToggleTts}
           aria-label={ttsEnabled ? 'Mute voice replies' : 'Unmute voice replies'}
-          style={{ width: 36, height: 36 }}
         >
           <SpeakerIcon muted={!ttsEnabled} size={18} />
         </button>
