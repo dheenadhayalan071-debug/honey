@@ -47,8 +47,17 @@ export async function createApp({ dev = false, serverless = false } = {}) {
 
   app.use(express.json({ limit: `${config.limits.maxBodyKb}kb` }));
 
+  // Shallow liveness probe, plus the one thing you actually check after setting
+  // an env var: which brain the deployment is running on.
   app.get('/api/health', (_req, res) =>
-    res.json({ ok: true, name: config.name, version: config.version }),
+    res.json({
+      ok: true,
+      name: config.name,
+      version: config.version,
+      brain: config.hasServerBrain ? config.brain.provider : 'demo',
+      model: config.hasServerBrain ? config.brain.model || 'auto' : null,
+      keySource: config.hasServerBrain ? config.brain.keySource || '' : '',
+    }),
   );
 
   // Optional shared secret so a cloud deployment isn't wide open.
