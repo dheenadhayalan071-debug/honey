@@ -12,21 +12,38 @@ import { config } from '../config.js';
 
 export const jarvisRouter = express.Router();
 
-const ALLOWED = [
+/**
+ * Read-only OpenJarvis routes the HUD may inspect. Anything that mutates
+ * server state (spawning agents, killing sessions, editing schedules) stays
+ * behind the CLI / the OpenJarvis web UI.
+ */
+const ALLOWED_GET = [
   /^health$/,
   /^v1\/info$/,
   /^v1\/models$/,
   /^v1\/savings$/,
-  /^v1\/chat\/completions$/,
+  /^v1\/recommended-model$/,
   /^v1\/channels(\/status)?$/,
+  /^v1\/skills$/,
+  /^v1\/agents$/,
+  /^v1\/templates$/,
+  /^v1\/memory(\/facts)?$/,
+  /^v1\/traces$/,
+  /^v1\/budget$/,
+  /^v1\/approvals\/pending$/,
   /^api\/digest$/,
-  /^api\/digest\/(generate|history|schedule|audio)$/,
-  /^api\/research$/,
-  /^api\/approvals\/pending$/,
+  /^api\/digest\/(history|schedule|audio)$/,
 ];
 
-/** Digest generation runs the whole morning_digest agent — give it time. */
-const LONG_RUNNING = /^api\/digest\/generate$/;
+/** Deliberate, user-initiated actions only. */
+const ALLOWED_POST = [
+  /^v1\/chat\/completions$/,
+  /^api\/digest\/generate$/,
+  /^api\/research$/,
+];
+
+/** These run a whole agent — give them time. */
+const LONG_RUNNING = /^(api\/digest\/generate|api\/research)$/;
 
 function targetConfig(req) {
   const headerUrl = typeof req.headers['x-openjarvis-url'] === 'string' ? req.headers['x-openjarvis-url'] : '';
@@ -39,8 +56,13 @@ function targetConfig(req) {
 
 jarvisRouter.use(async (req, res) => {
   const path = req.path.replace(/^\/+/, '');
-  if (!ALLOWED.some((re) => re.test(path))) {
-    return res.status(404).json({ error: `Unsupported OpenJarvis route: ${path}` });
+  const readOnly = req.method === 'GET' || req.method === 'HEAD';
+  const allowed = readOnly ? ALLOWED_GET : req.method === 'POST' ? ALLOWED_POST : [];
+  if (!allowed.some((re) => re.test(path))) {
+    return res.status(404).json({
+      error: `Unsupported OpenJarvis route: ${req.method} ${path}`,
+      hint: 'Honey exposes read-only endpoints plus /api/research and digest generation.',
+    });
   }
 
   const { url, key } = targetConfig(req);

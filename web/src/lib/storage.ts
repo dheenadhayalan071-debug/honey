@@ -9,7 +9,10 @@ export function uid(prefix = 'm'): string {
 }
 
 export const defaultSettings: Settings = {
-  brain: { provider: 'demo', apiKey: '', baseUrl: '', model: '' },
+  // '' means "automatic": use the server's brain when it has one, otherwise the
+  // offline core. A fresh install therefore starts using OpenJarvis the moment
+  // you link it, without touching Settings.
+  brain: { provider: '', apiKey: '', baseUrl: '', model: '' },
   accessToken: '',
   address: 'sir',
   wakeEnabled: false,
@@ -41,10 +44,17 @@ function write(key: string, value: unknown) {
 
 export function loadSettings(): Settings {
   const stored = read<Partial<Settings>>(SETTINGS_KEY, {});
+  const brain = { ...defaultSettings.brain, ...(stored.brain || {}) };
+  // Older builds persisted the factory default ('demo') the moment anything was
+  // saved. Treat a pristine demo brain as "automatic" so a linked server takes
+  // over; once the user picks a provider, their choice sticks.
+  if (brain.provider === 'demo' && !brain.apiKey && !brain.baseUrl && !brain.model) {
+    brain.provider = '';
+  }
   return {
     ...defaultSettings,
     ...stored,
-    brain: { ...defaultSettings.brain, ...(stored.brain || {}) },
+    brain,
     notes: Array.isArray(stored.notes) ? stored.notes.slice(-100) : [],
     memory: Array.isArray(stored.memory) ? stored.memory.slice(-50) : [],
     sessionId: stored.sessionId || defaultSettings.sessionId,

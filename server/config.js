@@ -24,10 +24,12 @@ export const config = {
 
   /** Server-side default brain (used when the phone hasn't supplied its own). */
   brain: {
-    provider: (env.HONEY_PROVIDER || '').toLowerCase(), // openai|groq|openrouter|anthropic|gemini|openjarvis|ollama|custom
+    // Setting OPENJARVIS_URL alone is enough: it becomes the server brain, so a
+    // phone that has never been configured talks to your own core immediately.
+    provider: (env.HONEY_PROVIDER || (env.OPENJARVIS_URL ? 'openjarvis' : '')).toLowerCase(), // openai|groq|openrouter|anthropic|gemini|openjarvis|ollama|custom
     apiKey: env.HONEY_API_KEY || '',
     baseUrl: env.HONEY_BASE_URL || '',
-    model: env.HONEY_MODEL || '',
+    model: env.HONEY_MODEL || env.OPENJARVIS_MODEL || '',
     temperature: Number(env.HONEY_TEMPERATURE || 0.6),
   },
 
@@ -44,6 +46,17 @@ export const config = {
     model: env.OPENJARVIS_MODEL || '',
     agent: env.OPENJARVIS_AGENT || '',
   },
+
+  /**
+   * Skills you installed on the OpenJarvis host. The 1.0.x `/v1/skills` endpoint
+   * lists an in-process Python registry, not `~/.openjarvis/skills/`, so it
+   * reports an empty list even after `jarvis skill install …`. Declaring them
+   * here lets the command deck show the real set.
+   */
+  skills: (env.HONEY_SKILLS || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean),
 
   /** Optional Supabase persistence for cross-device chat history. */
   supabase: {

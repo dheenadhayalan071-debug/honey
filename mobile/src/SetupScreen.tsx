@@ -99,7 +99,7 @@ export function SetupScreen({ onConnected }: { onConnected: (url: string) => voi
               disabled={busy}
             >
               {busy ? (
-                <ActivityIndicator color="#03222c" />
+                <ActivityIndicator color="#1a1206" />
               ) : (
                 <Text style={styles.buttonText}>Link core</Text>
               )}
@@ -140,14 +140,14 @@ const styles = StyleSheet.create({
     height: 88,
     borderRadius: 44,
     borderWidth: 3,
-    borderColor: 'rgba(63,230,255,0.5)',
+    borderColor: 'rgba(240,166,58,0.45)',
   },
   core: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: colors.cyanBright,
-    shadowColor: colors.cyan,
+    backgroundColor: colors.accentBright,
+    shadowColor: colors.accent,
     shadowOpacity: 0.9,
     shadowRadius: 24,
     shadowOffset: { width: 0, height: 0 },
@@ -157,7 +157,7 @@ const styles = StyleSheet.create({
     marginTop: 22,
     fontSize: 24,
     letterSpacing: 10,
-    color: '#f2feff',
+    color: '#f5f2ea',
     fontWeight: '700',
   },
   tagline: {
@@ -174,7 +174,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.line,
-    backgroundColor: 'rgba(7,22,32,0.85)',
+    backgroundColor: 'rgba(19,19,21,0.85)',
   },
   label: {
     fontSize: 10,
@@ -186,7 +186,7 @@ const styles = StyleSheet.create({
   input: {
     borderWidth: 1,
     borderColor: colors.line,
-    backgroundColor: 'rgba(3,12,18,0.9)',
+    backgroundColor: 'rgba(19,19,21,0.9)',
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 13,
@@ -194,20 +194,20 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   hint: { marginTop: 8, fontSize: 12, lineHeight: 17, color: colors.mutedDim },
-  error: { marginTop: 12, fontSize: 12.5, lineHeight: 18, color: '#ffc2c9' },
+  error: { marginTop: 12, fontSize: 12.5, lineHeight: 18, color: '#ffd9c7' },
   button: {
     marginTop: 16,
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
-    backgroundColor: colors.cyan,
-    shadowColor: colors.cyan,
+    backgroundColor: colors.accent,
+    shadowColor: colors.accent,
     shadowOpacity: 0.5,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 0 },
   },
   buttonPressed: { opacity: 0.82 },
-  buttonText: { color: '#03222c', fontWeight: '800', letterSpacing: 2, fontSize: 13 },
+  buttonText: { color: '#1a1206', fontWeight: '800', letterSpacing: 2, fontSize: 13 },
   skip: { marginTop: 12, alignItems: 'center' },
   skipText: { color: colors.mutedDim, fontSize: 12, letterSpacing: 1 },
   footer: {

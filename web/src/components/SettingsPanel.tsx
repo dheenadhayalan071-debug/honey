@@ -69,9 +69,16 @@ export function SettingsPanel({
     (typeof document !== 'undefined' && document.documentElement.dataset.honeyShellPlatform) || 'device';
 
   const baseProviders = config?.providers?.length ? config.providers : FALLBACK_PROVIDERS;
-  const providers = config?.serverBrain.available
-    ? [{ id: 'server', label: 'Server default', hint: config.serverBrain.provider || 'linked' }, ...baseProviders]
-    : baseProviders;
+  const providers = [
+    {
+      id: 'server',
+      label: 'Server default',
+      hint: config?.serverBrain.available
+        ? `auto · ${config.serverBrain.provider || 'linked'}`
+        : 'auto · offline core until you link one',
+    },
+    ...baseProviders,
+  ];
   const spec = providers.find((p) => p.id === settings.brain.provider);
   const isDemo = settings.brain.provider === 'demo';
   const isServer = settings.brain.provider === 'server';

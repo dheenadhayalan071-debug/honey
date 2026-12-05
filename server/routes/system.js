@@ -34,6 +34,7 @@ systemRouter.get('/config', (_req, res) => {
       configured: Boolean(config.openjarvis.url),
       model: config.openjarvis.model || 'auto',
     },
+    skills: { declared: config.skills },
     sync: syncEnabled,
     requiresToken: Boolean(config.accessToken),
     providers: Object.entries(PROVIDERS).map(([id, spec]) => ({

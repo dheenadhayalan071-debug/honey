@@ -33,6 +33,10 @@ brain yourself — no data leaving your network.
 - **Morning briefing, in the HUD.** OpenJarvis renders your digest to audio; Honey
   plays it inside the reactor interface with a scrubber, and falls back to reading
   the text aloud when the brain has no voice.
+- **The whole OpenJarvis surface, one thumb away.** A **command deck** (brain chip or
+  grid button) shows engine/model/agent, channels, local-first savings, all **eight
+  built-in agents**, installed **skills**, and the preset families — and it runs
+  **deep research** on demand, streaming citations into the transcript.
 - **Cloud-ready.** One-command Vercel deploy for the app, Docker compose for the
   full Ollama + OpenJarvis + Honey stack, Render blueprints for both halves.
 
@@ -87,9 +91,23 @@ You'll finish with an **API root** (e.g. `https://my-jarvis.onrender.com`) and a
 
 ```bash
 ./scripts/check-brain.sh https://my-jarvis.onrender.com "$OPENJARVIS_API_KEY"
+npm run doctor                     # the full chain: Honey → OpenJarvis → model
 ```
 
 ### 2. Point Honey at it
+
+**Full walkthrough, including every error message and its fix:
+[`docs/CONNECT.md`](docs/CONNECT.md).** The short version:
+
+```bash
+# Honey host — this one line is the whole configuration
+OPENJARVIS_URL=https://my-jarvis.example.com
+OPENJARVIS_API_KEY=oj_sk_…        # from `jarvis auth create-key`
+npm start
+```
+
+Phones on **Server default** adopt it automatically; you can still override per
+device.
 
 **From the phone:** ⚙ → Brain → **OpenJarvis** → paste endpoint + key → **Test link**.
 
@@ -122,6 +140,76 @@ Endpoints used: `GET /api/jarvis/api/digest`, `POST …/generate`,
 `GET …/audio`. Generation runs the full agent, so it can take a minute — the HUD
 says so instead of hanging silently. If OpenJarvis isn't linked yet, the bar shows
 exactly where to connect it.
+
+---
+
+## Command deck — agents, skills, deep research
+
+Tap the brain chip (or the ▦ button) and the HUD opens a three-tab deck. It reads
+straight through Honey Core's allow-list, so the OpenJarvis key stays on the server.
+
+**System** — `GET /v1/info` (engine, model, active agent), `GET /v1/channels`,
+`GET /v1/savings` (calls, tokens, cloud-equivalent spend), the preset ids from
+`jarvis init --preset …`, a research field, and shortcuts to the briefing and brain
+settings. The presets, for reference:
+
+| Preset | What it wires up |
+| --- | --- |
+| `morning-digest-mac` | digest + macOS mail/calendar connectors |
+| `morning-digest-linux` | digest + Linux connector set |
+| `morning-digest-minimal` | digest only, no connectors |
+| `deep-research` | research agent + hybrid search + citations |
+| `code-assistant` | CodeAct agent + Python sandbox |
+| `scheduled-monitor` | continuous monitor on a cron, alerts via a channel |
+| `chat-simple` | one model, single-turn chat |
+
+**Agents** — the eight agents OpenJarvis ships, with their modes, what each one does,
+how to reach it from the phone, live *registered* markers from `GET /v1/agents`, and
+anything currently running:
+
+| Agent | Mode | Reached from Honey |
+| --- | --- | --- |
+| `morning_digest` | Scheduled | ☀ button · “brief me” · briefing dock |
+| `deep_research` | On-demand | “research <topic>” · deck research field |
+| `monitor_operative` | Continuous | started on the host · status in the deck |
+| `orchestrator` | On-demand | default chat brain when several agents exist |
+| `native_react` | On-demand | chat with a tool list attached |
+| `operative` | Continuous | managed-agents API on the host |
+| `native_openhands` | On-demand | chat with code execution enabled |
+| `simple` | On-demand | every ordinary message |
+
+**Skills** — installed skill names from `GET /v1/skills`, plus the documented workflow
+verbatim so you can copy it:
+
+```bash
+jarvis skill install hermes:arxiv              # Hermes Agent (~150 skills)
+jarvis sync hermes --category research         # mirror a category
+jarvis skill install openclaw:github           # OpenClaw (~13,700 skills)
+jarvis skill install github:owner/repo         # any SKILL.md repo
+jarvis optimize skills --policy dspy           # tune against your traces
+jarvis bench skills --max-samples 5 --seeds 42 # score before trusting
+```
+
+Skills follow the [agentskills.io](https://agentskills.io) open standard and live in
+`~/.openjarvis/skills/`. Installing stays on the host — OpenJarvis's own write
+endpoints are still placeholders, and Honey won't show a button that lies.
+
+One caveat worth knowing: on 1.0.x, `GET /v1/skills` reports an in-process registry
+and stays empty even after `jarvis skill install`. Set
+`HONEY_SKILLS=arxiv,grounded-citations` and the deck shows the real set (labelled
+*declared*). Details in [`docs/CONNECT.md`](docs/CONNECT.md#skills-for-real).
+
+### Deep research, in the transcript
+
+Say **“research solid-state battery startups”** (or “look into …”). Honey streams
+OpenJarvis's `deep_research` agent: `search_call` → `search_result` becomes a live
+status line, `synthesis` chunks fill an assistant bubble as they arrive (and are
+spoken sentence by sentence when TTS is on), and the final source count signs the
+message. `POST /api/research` is proxied as SSE, with a 240 s allowance for the long
+haul.
+
+The full mapping — installers, quick start, presets, every endpoint, and what is
+deliberately *not* on the phone — lives in [`docs/openjarvis.md`](docs/openjarvis.md).
 
 ---
 
@@ -204,8 +292,10 @@ web/            React 19 + Vite PWA
   src/App.tsx        state machine: idle → listening → thinking → speaking
   src/lib/speech.ts  wake-word listener (auto-restart) + TTS queue
   src/lib/digest.ts  morning briefing: metadata → audio blob → player
+  src/lib/openjarvis.ts  deck endpoints + streaming deep research
+  src/lib/agents.ts  the eight agents, presets, skill commands (one source of truth)
   src/lib/native.ts  speech shims that forward to the Expo shell
-  src/components/    reactor, transcript, digest player, composer, settings
+  src/components/    reactor, transcript, digest player, deck, composer, settings
 server/         Honey Core (Node, ESM)
   brain/providers.js  OpenAI-compatible + Anthropic adapters, SSE parsing
   brain/persona.js    the system prompt + local intent detection
@@ -215,6 +305,10 @@ server/         Honey Core (Node, ESM)
 mobile/         Expo shell (iOS/Android) + native voice bridge
 api/index.js    Vercel serverless entry
 deploy/         Dockerfile, compose stack, Render blueprints, Supabase schema
+deploy/openjarvis/presets/  the seven documented preset configs (and scripts/apply-preset.sh)
+docs/CONNECT.md     connect OpenJarvis end to end + troubleshooting
+docs/openjarvis.md  full OpenJarvis → Honey capability map
+scripts/doctor.sh   nine-point health check for the whole chain
 ```
 
 `POST /api/chat` streams four frame types:
@@ -228,9 +322,12 @@ deploy/         Dockerfile, compose stack, Render blueprints, Supabase schema
 
 Other routes: `GET /api/system/config` (capabilities), `GET /api/system/health`,
 `POST /api/system/brain/test`, `GET|DELETE /api/system/history`, and the
-allow-listed OpenJarvis tunnel `GET|POST /api/jarvis/{v1/models, v1/info,
-api/digest, api/digest/generate, api/digest/audio, api/digest/history,
-api/research, health}`.
+allow-listed OpenJarvis tunnel `/api/jarvis/*`. Reads: `v1/info`, `v1/models`,
+`v1/savings`, `v1/recommended-model`, `v1/channels[/status]`, `v1/skills`,
+`v1/agents`, `v1/templates`, `v1/memory[/facts]`, `v1/traces`, `v1/budget`,
+`v1/approvals/pending`, `api/digest[/history|/schedule|/audio]`, `health`.
+Writes: `POST v1/chat/completions`, `api/digest/generate`, `api/research`.
+Everything else — spawning agents, deleting sessions, editing schedules — is refused.
 
 Actions are executed **on the phone** (timers, notes, memory, opening links), so
 the HUD stays responsive even with a slow model. If the brain fails, Honey says so
@@ -285,6 +382,8 @@ cd mobile && npm install && npx tsc --noEmit   # Expo shell typechecks
 
 - [x] Native wrapper (Expo) sharing the same API — `mobile/`
 - [x] OpenJarvis morning-digest audio playback in the HUD
+- [x] Command deck: all 8 agents, skills, channels, savings, presets
+- [x] Deep research streamed into the transcript with citations
 - [ ] On-device wake-word model (Porcupine/ONNX) for iOS parity
 - [ ] Multi-user profiles with per-device tokens
 

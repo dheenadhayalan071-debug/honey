@@ -92,6 +92,88 @@ Design choices:
 - **Audio ducks the mic.** Wake-word listening pauses for the whole playback and
   re-arms 0.7s after pause/end, mirroring the TTS behaviour.
 
+## Choosing the brain
+
+Resolution order is phone → server env → offline core, and it is deliberately
+forgiving:
+
+```
+phone's saved brain (Settings)          provider !== ''  → use it
+        │ empty ("auto")
+        ▼
+server env  OPENJARVIS_URL              → provider auto-set to "openjarvis",
+        │                                 model from OPENJARVIS_MODEL, else
+        │                                 /v1/models → /v1/info → provider default
+        │ unset
+        ▼
+offline core (demo)                     always available, never a dead screen
+```
+
+Two details earned from wiring this against a real OpenJarvis 1.0.4 host:
+
+- **`/v1/models` can be empty.** A cloud-engine deployment is bound to a model
+  but does not enumerate it, so `detectModel()` falls through to `/v1/info`.
+  Without that, every call failed with *"reports no models"* even though chat
+  worked when the model was pinned by hand.
+- **Base URLs arrive without `/v1`.** People paste `https://jarvis.example.com`;
+  `withApiPrefix()` appends `/v1` once, so the API call never lands on the web UI
+  (which answers with HTML and produced `Unexpected token '<'`).
+
+## Command deck (agents, skills, telemetry)
+
+The deck is one sheet with three tabs, mounted from `web/src/components/Deck.tsx`.
+It is intentionally **read-mostly**: it reflects the host rather than driving it.
+
+```
+open deck (brain chip / ▦)
+        │
+        ├─ GET /api/jarvis/v1/info          engine · model · active agent
+        ├─ GET /api/jarvis/v1/channels      delivery channels configured
+        ├─ GET /api/jarvis/v1/savings       calls · tokens · cloud-equivalent spend
+        ├─ GET /api/jarvis/v1/agents        registered types + running instances
+        └─ GET /api/jarvis/v1/skills        installed skill names
+```
+
+Design choices:
+
+- **Catalogue is local, truth is remote.** `web/src/lib/agents.ts` carries the eight
+  built-in agents, the preset ids and the skills workflow, so the deck is useful
+  before a brain is linked (it shows what *would* be available). Live markers come
+  from `/v1/agents`; anything the server reports that the catalogue doesn't know is
+  still listed under *Running now*.
+- **Method-aware allow-list.** `server/routes/jarvis.js` checks reads and writes
+  separately: GET is a broad read-only list, POST is exactly
+  `v1/chat/completions`, `api/digest/generate`, `api/research`. Attempting to POST
+  an agent or DELETE a session returns 404 from Honey Core without the request ever
+  leaving the box.
+- **No fake buttons.** OpenJarvis's `POST /v1/skills` is a placeholder upstream, so
+  the deck shows the real `jarvis skill install …` commands instead of a switch that
+  would fail.
+- **Same auth model as chat.** The deck sends the phone's `X-Honey-Token` and, when
+  the phone owns the credentials, relays `X-OpenJarvis-Url` / `-Key` per request.
+  Server-owned credentials never reach the browser.
+
+## Deep research
+
+`POST /api/research` is the only long-lived stream besides chat, and the only place
+the HUD shows an agent thinking out loud.
+
+```
+"research <topic>"  (extractResearchQuery, matched on the phone)
+        │
+        ├─ POST /api/jarvis/api/research  { query }        SSE, 240s allowance
+        │     search_call    → live status line ("searching the knowledge store…")
+        │     search_result  → "6 sources · A · B · C"
+        │     synthesis      → assistant bubble, spoken sentence by sentence
+        │     final_sources  → source count signs the message
+        │     done           → stream closes, mic re-arms
+        └─ aborting (new send / stop) cancels the upstream request
+```
+
+The status line is a `system` message that is rewritten in place, so the transcript
+reads like a trace without filling the screen with frames. If the brain is missing,
+the system message says so and the composer stays usable.
+
 ## Native shell (mobile/)
 
 A thin Expo wrapper is enough — except for speech. Android WebView has no

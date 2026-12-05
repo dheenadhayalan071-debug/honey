@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef } from 'react';
 import type { Message } from '../lib/types';
-import { HexGlyph } from './Icons';
+import { GearIcon, GridIcon, HexGlyph, SearchIcon, SunriseIcon } from './Icons';
 
 interface TranscriptProps {
   messages: Message[];
@@ -8,19 +8,26 @@ interface TranscriptProps {
   interim: string;
   onQuick: (text: string) => void;
   onOpenSettings: () => void;
+  onOpenDeck: () => void;
   wakeWord: string;
   voiceSupported: boolean;
+  address: string;
 }
 
-const QUICK_ACTIONS = [
-  { label: 'Morning briefing', text: 'Morning briefing' },
-  { label: 'Status report', text: 'Give me a status report' },
-  { label: 'What time is it?', text: 'What time is it?' },
-  { label: 'Set a 5 minute timer', text: 'Set a timer for 5 minutes' },
-  { label: 'Save a note', text: 'Note that I need to recalibrate the reactor' },
-  { label: 'House Party Protocol', text: 'Run the house party protocol' },
+const SECONDARY_ACTIONS = [
   { label: 'What can you do?', text: 'What can you do?' },
+  { label: 'Set a 5 minute timer', text: 'Set a timer for 5 minutes' },
+  { label: 'Order the House Party Protocol', text: 'Run the house party protocol' },
+  { label: 'Save a note', text: 'Note that I need to recalibrate the reactor' },
 ];
+
+function greeting(now = new Date()) {
+  const hour = now.getHours();
+  if (hour < 5) return 'Still awake';
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
 
 const LINK_RE = /(\*\*[^*]+\*\*|`[^`]+`|https?:\/\/[^\s)]+|\[[^\]]+\]\([^)]+\))/g;
 
@@ -55,7 +62,17 @@ function rich(text: string) {
 const time = (at: number) =>
   new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 
-export function Transcript({ messages, busy, interim, onQuick, onOpenSettings, wakeWord, voiceSupported }: TranscriptProps) {
+export function Transcript({
+  messages,
+  busy,
+  interim,
+  onQuick,
+  onOpenSettings,
+  onOpenDeck,
+  wakeWord,
+  voiceSupported,
+  address,
+}: TranscriptProps) {
   const endRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const lastText = messages.length ? messages[messages.length - 1].text : '';
@@ -73,21 +90,57 @@ export function Transcript({ messages, busy, interim, onQuick, onOpenSettings, w
     <div className="log" ref={scrollerRef} role="log" aria-live="polite" aria-relevant="additions text">
       {empty ? (
         <div className="empty">
-          <h2>Honey is online</h2>
+          <div className="hero-mark" aria-hidden>
+            <HexGlyph className="glyph" />
+          </div>
+          <div className="hero-kicker">
+            <i className="dot" />
+            Honey core online
+          </div>
+          <h2>
+            {greeting()}, {address}.
+          </h2>
           <p>
             {voiceSupported
-              ? `Tap the reactor and talk, or enable the mic and just say “${wakeWord}”.`
-              : 'This browser has no voice engine — type below. Chrome and Android support voice best.'}
+              ? `Tap the reactor and speak, or switch the mic on and say “${wakeWord}”.`
+              : 'This browser has no voice engine, so type below. Chrome and Android handle voice best.'}
           </p>
+          <div className="tiles">
+            <button type="button" className="tile accent" onClick={() => onQuick('Morning briefing')}>
+              <span className="tile-icon">
+                <SunriseIcon size={19} />
+              </span>
+              <span className="tile-label">Brief me</span>
+              <span className="tile-hint">morning digest</span>
+            </button>
+            <button type="button" className="tile" onClick={() => onQuick('What can you do?')}>
+              <span className="tile-icon">
+                <SearchIcon size={19} />
+              </span>
+              <span className="tile-label">Ask anything</span>
+              <span className="tile-hint">answers, research</span>
+            </button>
+            <button type="button" className="tile" onClick={onOpenDeck}>
+              <span className="tile-icon">
+                <GridIcon size={19} />
+              </span>
+              <span className="tile-label">Command deck</span>
+              <span className="tile-hint">agents, skills, models</span>
+            </button>
+            <button type="button" className="tile" onClick={onOpenSettings}>
+              <span className="tile-icon">
+                <GearIcon size={19} />
+              </span>
+              <span className="tile-label">Set up brain</span>
+              <span className="tile-hint">host, voice, wake</span>
+            </button>
+          </div>
           <div className="quick">
-            {QUICK_ACTIONS.map((action) => (
+            {SECONDARY_ACTIONS.map((action) => (
               <button key={action.label} type="button" onClick={() => onQuick(action.text)}>
                 {action.label}
               </button>
             ))}
-            <button type="button" onClick={onOpenSettings}>
-              Connect a brain
-            </button>
           </div>
         </div>
       ) : (

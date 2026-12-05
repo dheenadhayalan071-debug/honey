@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { demoReply } from '../brain/demo.js';
-import { resolveBrain, streamChat } from '../brain/providers.js';
+import { pickBestModel, resolveBrain, scoreModel, streamChat } from '../brain/providers.js';
 
 const ctx = {
   address: 'sir',
@@ -59,8 +59,57 @@ test('openjarvis brain is resolved from a phone-supplied endpoint', () => {
     brain: { provider: 'openjarvis', baseUrl: 'https://jarvis.example.com/', apiKey: 'k' },
   });
   assert.equal(brain.kind, 'openai');
-  assert.equal(brain.baseUrl, 'https://jarvis.example.com');
+  // People paste the bare host; the adapter adds the OpenAI-compatible prefix.
+  assert.equal(brain.baseUrl, 'https://jarvis.example.com/v1');
   assert.equal(brain.source, 'phone');
+});
+
+test('the /v1 prefix is added once and only when missing', () => {
+  const withPrefix = (baseUrl) => resolveBrain({ brain: { provider: 'openjarvis', baseUrl } }).baseUrl;
+  assert.equal(withPrefix('https://jarvis.example.com'), 'https://jarvis.example.com/v1');
+  assert.equal(withPrefix('https://jarvis.example.com/v1'), 'https://jarvis.example.com/v1');
+  assert.equal(withPrefix('https://jarvis.example.com/v1/'), 'https://jarvis.example.com/v1');
+  assert.equal(withPrefix('http://localhost:8123'), 'http://localhost:8123/v1');
+  // Anthropic keeps its own pathing.
+  assert.equal(
+    resolveBrain({ brain: { provider: 'anthropic', baseUrl: 'https://api.anthropic.com' } }).baseUrl,
+    'https://api.anthropic.com',
+  );
+});
+
+test('an empty /models list falls back to /v1/info before failing', async () => {
+  const seenPaths = [];
+  const { server, url } = await upstream((req, res) => {
+    seenPaths.push(req.url);
+    if (req.url === '/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ object: 'list', data: [] })); // cloud engines do this
+      return;
+    }
+    if (req.url === '/info') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ model: 'gpt-4o-mini', agent: 'orchestrator', engine: 'cloud' }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Online.' } }] })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+
+  try {
+    const result = await streamChat({
+      brain: { provider: 'openjarvis', kind: 'openai', label: 'OpenJarvis', baseUrl: url, apiKey: '', model: '' },
+      messages: [{ role: 'user', content: 'status' }],
+      signal: new AbortController().signal,
+      onDelta: () => {},
+    });
+    assert.equal(result.text, 'Online.');
+    assert.equal(result.model, 'gpt-4o-mini');
+    assert.deepEqual(seenPaths, ['/models', '/info', '/chat/completions']);
+  } finally {
+    server.close();
+  }
 });
 
 test('streaming chat consumes OpenAI-style SSE (OpenJarvis contract)', async () => {
@@ -132,4 +181,22 @@ test('brain errors surface as friendly messages', async () => {
   } finally {
     server.close();
   }
+});
+
+test('auto model selection prefers the strongest model on offer', () => {
+  assert.equal(pickBestModel(['qwen3:8b', 'llama3.2:1b']), 'qwen3:8b');
+  assert.equal(pickBestModel(['gpt-4o-mini', 'gpt-4o']), 'gpt-4o');
+  assert.equal(pickBestModel(['gpt-4o', 'gpt-4o-mini', 'gpt-5']), 'gpt-5');
+  assert.equal(pickBestModel(['claude-sonnet-4-5', 'gpt-4o']), 'claude-sonnet-4-5');
+  assert.equal(pickBestModel(['qwen3.5:4b', 'llama3.1:8b']), 'llama3.1:8b');
+  assert.equal(pickBestModel(['deepseek-r1:70b', 'llama3.1:8b']), 'deepseek-r1:70b');
+});
+
+test('auto model selection ignores non-chat models and degrades safely', () => {
+  assert.equal(pickBestModel(['text-embedding-3-small', 'qwen3:8b']), 'qwen3:8b');
+  assert.equal(pickBestModel(['text-embedding-3-small', 'whisper-1']), null);
+  assert.equal(pickBestModel([]), null);
+  assert.equal(scoreModel('text-embedding-3-small'), -Infinity);
+  // unknown-but-plausible names still rank above nothing
+  assert.ok(scoreModel('acme-7b-chat') > 0);
 });

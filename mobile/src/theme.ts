@@ -1,14 +1,19 @@
+/**
+ * Shared shell palette. Mirrors web/src/styles.css — graphite surfaces, bone
+ * ink, one honey accent. Rename here and both the setup screen and the frame
+ * follow.
+ */
 export const colors = {
-  bg: '#03070c',
-  panel: '#071620',
-  cyan: '#3fe6ff',
-  cyanBright: '#9df6ff',
-  muted: '#7ba2b3',
-  mutedDim: '#4e6f7e',
-  text: '#e2f8ff',
-  danger: '#ff5b6e',
-  ok: '#4df0b0',
-  line: 'rgba(63,230,255,0.18)',
+  bg: '#0b0b0c',
+  panel: '#131315',
+  accent: '#f0a63a',
+  accentBright: '#ffd08a',
+  muted: '#b8b2a6',
+  mutedDim: '#8f887c',
+  text: '#f5f2ea',
+  danger: '#f0736e',
+  ok: '#86d6a4',
+  line: 'rgba(255,255,255,0.1)',
 };
 
-export const displayFont = 'Courier';
+export const displayFont = undefined;
