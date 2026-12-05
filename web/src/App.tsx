@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Boot } from './components/Boot';
 import { Composer } from './components/Composer';
-import { GearIcon, HexGlyph } from './components/Icons';
+import { DigestPlayer, type DigestView } from './components/DigestPlayer';
+import { GearIcon, HexGlyph, SunriseIcon } from './components/Icons';
 import { Reactor } from './components/Reactor';
 import { SettingsPanel } from './components/SettingsPanel';
 import { Transcript } from './components/Transcript';
 import { deleteHistory, fetchConfig, fetchHistory, streamChat } from './lib/api';
 import { buzz, cues, unlockAudio } from './lib/audio';
+import { digestToMessage, isBriefingIntent, loadDigest } from './lib/digest';
 import { englishVoices, Speaker, speechSupported, synthSupported, VoiceLink } from './lib/speech';
 import { clearLog, hasBooted, loadLog, loadSettings, markBooted, saveLog, saveSettings, uid } from './lib/storage';
 import type { Action, HudState, Message, ServerConfig, Settings, Timer } from './lib/types';
@@ -32,6 +34,7 @@ export default function App() {
   const [fx, setFx] = useState<string | null>(null);
   const [installEvent, setInstallEvent] = useState<any>(null);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [digest, setDigest] = useState<DigestView | null>(null);
 
   const settingsRef = useRef(settings);
   const configRef = useRef(config);
@@ -44,6 +47,8 @@ export default function App() {
   const resumeWakeRef = useRef<() => void>(() => {});
   const batteryRef = useRef<number | null>(null);
   const fxTimer = useRef<number | null>(null);
+  const digestUrlRef = useRef<string | null>(null);
+  const digestAbortRef = useRef<AbortController | null>(null);
 
   const wakeWord = config?.wakeWord || 'honey';
   const voiceReady = useMemo(() => speechSupported(), []);
@@ -280,12 +285,115 @@ export default function App() {
     [addTimer, addToast, flashFx],
   );
 
+  /* -------------------------------------------------------------- digest */
+
+  const closeDigest = useCallback(() => {
+    digestAbortRef.current?.abort();
+    digestAbortRef.current = null;
+    setDigest(null);
+    if (digestUrlRef.current) {
+      URL.revokeObjectURL(digestUrlRef.current);
+      digestUrlRef.current = null;
+    }
+    window.setTimeout(() => resumeWakeRef.current(), 300);
+  }, []);
+
+  const runDigest = useCallback(
+    async ({ force = false, viaVoice = false }: { force?: boolean; viaVoice?: boolean } = {}) => {
+      digestAbortRef.current?.abort();
+      const controller = new AbortController();
+      digestAbortRef.current = controller;
+      const s = settingsRef.current;
+
+      speakerRef.current?.cancel();
+      voiceRef.current?.pause();
+      unlockAudio();
+      setDigest({ status: 'loading', startedAt: Date.now() });
+      cues.wake();
+
+      try {
+        const result = await loadDigest({
+          brain: s.brain,
+          accessToken: s.accessToken,
+          force,
+          signal: controller.signal,
+        });
+
+        const text = digestToMessage(result.meta);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: uid('a'),
+            role: 'assistant',
+            text,
+            at: Date.now(),
+            brain: 'briefing',
+            model: result.meta.model_used || null,
+          },
+        ]);
+
+        let url: string | null = null;
+        if (result.audio && result.audio.size > 0) {
+          url = URL.createObjectURL(result.audio);
+          if (digestUrlRef.current) URL.revokeObjectURL(digestUrlRef.current);
+          digestUrlRef.current = url;
+        }
+
+        setDigest({ status: 'ready', startedAt: Date.now(), meta: result.meta, audioUrl: url });
+
+        if (!url) {
+          addToast('Briefing ready — the brain had no audio');
+          if (viaVoice && s.ttsEnabled && speakerRef.current) {
+            speakerRef.current.enqueue(text.replace(/\s+/g, ' ').slice(0, 900));
+          }
+        }
+      } catch (error: any) {
+        if (error?.name === 'AbortError') return;
+        setDigest({
+          status: 'error',
+          startedAt: Date.now(),
+          error: error?.message || 'Could not assemble the briefing.',
+        });
+        cues.error();
+        buzz([14, 40, 14]);
+      }
+    },
+    [addToast],
+  );
+
+  const onDigestPlaying = useCallback((playing: boolean) => {
+    if (playing) {
+      speakerRef.current?.cancel();
+      voiceRef.current?.pause();
+      setHud('speaking');
+    } else {
+      setHud((current) => (current === 'speaking' ? 'idle' : current));
+      window.setTimeout(() => resumeWakeRef.current(), 700);
+    }
+  }, []);
+
+  const speakDigest = useCallback(() => {
+    if (!digest) return;
+    const text = digestToMessage(digest.meta || {});
+    if (!text) return;
+    unlockAudio();
+    speakerRef.current?.prime();
+    speakerRef.current?.speakNow(text.replace(/\s+/g, ' ').slice(0, 1200));
+  }, [digest]);
+
   /* ----------------------------------------------------------------- send */
 
   const send = useCallback(
-    async (raw: string) => {
+    async (raw: string, opts: { viaVoice?: boolean } = {}) => {
       const text = raw.trim();
       if (!text || busyRef.current) return;
+
+      if (isBriefingIntent(text)) {
+        setMessages((prev) => [...prev, { id: uid('u'), role: 'user', text, at: Date.now() }]);
+        void runDigest({ force: false, viaVoice: Boolean(opts.viaVoice) });
+        return;
+      }
+
       unlockAudio();
       speakerRef.current?.prime();
       speakerRef.current?.cancel();
@@ -420,11 +528,11 @@ export default function App() {
         }
       }
     },
-    [messages, runAction],
+    [messages, runAction, runDigest],
   );
 
   sendRef.current = (text: string) => {
-    void send(text);
+    void send(text, { viaVoice: true });
   };
 
   /* -------------------------------------------------------------- mic UI */
@@ -522,8 +630,10 @@ export default function App() {
   useEffect(
     () => () => {
       abortRef.current?.abort();
+      digestAbortRef.current?.abort();
       voiceRef.current?.stop();
       speakerRef.current?.cancel();
+      if (digestUrlRef.current) URL.revokeObjectURL(digestUrlRef.current);
     },
     [],
   );
@@ -591,6 +701,15 @@ export default function App() {
             <i className="dot" />
             {brainShort.length > 10 ? `${brainShort.slice(0, 10)}…` : brainShort}
           </span>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => void runDigest({ force: false })}
+            aria-label="Morning briefing"
+            title="Morning briefing"
+          >
+            <SunriseIcon size={19} />
+          </button>
           <button type="button" className="icon-btn" onClick={() => setSettingsOpen(true)} aria-label="Settings">
             <GearIcon />
           </button>
@@ -631,6 +750,18 @@ export default function App() {
               </span>
             );
           })}
+        </div>
+      )}
+
+      {digest && (
+        <div className="digest-dock">
+          <DigestPlayer
+            view={digest}
+            onClose={closeDigest}
+            onRetry={() => void runDigest({ force: true })}
+            onSpeakText={speakDigest}
+            onPlayingChange={onDigestPlaying}
+          />
         </div>
       )}
 

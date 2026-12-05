@@ -13,6 +13,7 @@ interface TranscriptProps {
 }
 
 const QUICK_ACTIONS = [
+  { label: 'Morning briefing', text: 'Morning briefing' },
   { label: 'Status report', text: 'Give me a status report' },
   { label: 'What time is it?', text: 'What time is it?' },
   { label: 'Set a 5 minute timer', text: 'Set a timer for 5 minutes' },

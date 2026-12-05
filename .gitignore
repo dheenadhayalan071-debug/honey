@@ -10,3 +10,10 @@ dist/
 coverage/
 __pycache__/
 .arena/
+
+# Expo wrapper
+mobile/node_modules/
+mobile/.expo/
+mobile/android/
+mobile/ios/
+mobile/expo-env.d.ts

@@ -10,9 +10,14 @@
 │  ├─ App.tsx            idle → listening → thinking → speaking         │
 │  ├─ lib/speech.ts      SpeechRecognition wake word + TTS queue        │
 │  ├─ lib/api.ts         POST /api/chat, SSE reader                     │
-│  └─ components/        reactor, transcript, composer, systems panel   │
+│  ├─ lib/digest.ts      morning briefing metadata → mp3 blob           │
+│  ├─ lib/native.ts      speech shims → Expo shell (APK/iOS)            │
+│  └─ components/        reactor, transcript, digest, composer, panel   │
 │                                                                       │
 │  localStorage: brain choice, key, persona, notes, memory, log         │
+└───────────────────────────────────────────────────────────────────────┘
+        ▲ optional: wrapped by mobile/ (Expo) → native STT + TTS
+        │
 └───────────────────────────────┬───────────────────────────────────────┘
                                 │ HTTPS, same origin
 ┌───────────────────────────────▼───────────────────────────────────────┐
@@ -57,6 +62,59 @@ when the network or the brain fails.
    with a local answer marked *"from the offline core"*. The screen is never empty.
 6. **Persist.** The phone saves history locally; the server optionally mirrors to
    Supabase when `SUPABASE_URL` is configured.
+
+## Morning briefing
+
+The digest is the one OpenJarvis feature with a real media artifact, so it gets a
+first-class HUD surface instead of chat bubbles.
+
+```
+tap ☀ / "honey, morning briefing"
+        │
+        ├─ GET  /api/jarvis/api/digest          latest artifact (text, audio_available)
+        │      └─ 404 → POST …/generate → GET again   (agent run; 240s proxy timeout)
+        ├─ GET  /api/jarvis/api/digest/audio    mp3 bytes, streamed through Core
+        │      └─ blob → object URL → <audio> in the HUD
+        └─ transcript message with the digest text
+```
+
+Design choices:
+
+- **Blob, not `<audio src="/api/…">`.** Audio needs the `Authorization` and
+  `X-OpenJarvis-*` headers, which a media element can't send. Fetching a blob also
+  keeps the OpenJarvis key server-side when the brain is configured via env.
+- **Intent is local.** `isBriefingIntent()` matches "briefing/digest" phrases on the
+  phone, so summoning a briefing costs no tokens and works while the brain is cold.
+- **Progress honesty.** Generation runs the whole `morning_digest` agent; the bar
+  shows elapsed seconds and explains the first run of the day is slow.
+- **Graceful degradation.** No audio → text in the transcript plus one-tap TTS.
+  No OpenJarvis → the bar says exactly which setting is missing.
+- **Audio ducks the mic.** Wake-word listening pauses for the whole playback and
+  re-arms 0.7s after pause/end, mirroring the TTS behaviour.
+
+## Native shell (mobile/)
+
+A thin Expo wrapper is enough — except for speech. Android WebView has no
+`webkitSpeechRecognition`, and iOS WKWebView's continuous listening is unreliable,
+which would kill the wake word. So the shell bridges speech to the OS:
+
+```
+WebView page                native bridge (mobile/src/bridge.ts)
+  window.__honeyNative  ◄──  injectJavaScript({type:'stt:result'|'tts:done'…})
+  lib/native.ts shims         │
+   ├─ SpeechRecognition  ────► stt:start / stop / abort → expo-speech-recognition
+   ├─ speechSynthesis    ────► tts:speak / cancel     → expo-speech
+   └─ navigator.vibrate  ────► haptic                 → expo-haptics
+```
+
+Because the shims implement the same objects the browser provides, `VoiceLink`
+and `Speaker` run untouched in both environments. Messages are plain JSON with a
+`channel: "honey"` guard, and the web side defines its receiver in
+`injectedJavaScriptBeforeContentLoaded` so no early event is lost.
+
+Other shell rules: external links open in the system browser, Android back walks
+WebView history, backgrounding aborts recognition and stops speech, and the
+server URL is stored in AsyncStorage (changeable from Honey settings).
 
 ## Why SSE and not WebSockets
 

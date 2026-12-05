@@ -22,11 +22,11 @@ export function Boot({ onDone, linked, brainLabel, wakeWord }: BootProps) {
 
   useEffect(() => {
     const timers = [
-      window.setTimeout(() => setStep(1), 320),
-      window.setTimeout(() => setStep(2), 700),
-      window.setTimeout(() => setStep(3), 1050),
-      window.setTimeout(() => setStep(4), 1380),
-      window.setTimeout(finish, 2250),
+      window.setTimeout(() => setStep(1), 220),
+      window.setTimeout(() => setStep(2), 480),
+      window.setTimeout(() => setStep(3), 730),
+      window.setTimeout(() => setStep(4), 960),
+      window.setTimeout(finish, 1650),
     ];
     return () => timers.forEach((t) => window.clearTimeout(t));
     // eslint-disable-next-line react-hooks/exhaustive-deps

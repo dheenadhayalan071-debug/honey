@@ -119,3 +119,70 @@ test('jarvis proxy refuses unknown routes', async () => {
     assert.ok([404, 400].includes(response.status));
   });
 });
+
+test('digest proxy passes metadata and audio bytes straight through', async () => {
+  const audio = Buffer.from([0xff, 0xfb, 0x90, 0x64, 0x00, 0x01, 0x02, 0x03]);
+  const upstream = http.createServer((req, res) => {
+    if (req.url === '/api/digest') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          text: 'Good morning. Three meetings, one deadline.',
+          sections: [{ title: 'Calendar', body: 'Standup at 9' }],
+          generated_at: '2026-12-05T06:00:00+00:00',
+          model_used: 'qwen3:8b',
+          voice_used: 'af_heart',
+          audio_available: true,
+        }),
+      );
+      return;
+    }
+    if (req.url === '/api/digest/audio') {
+      res.writeHead(200, { 'content-type': 'audio/mpeg', 'content-length': String(audio.length) });
+      res.end(audio);
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const upstreamUrl = `http://127.0.0.1:${upstream.address().port}`;
+
+  try {
+    await withServer(async (url) => {
+      const headers = { 'X-OpenJarvis-Url': upstreamUrl };
+
+      const metaRes = await fetch(`${url}/api/jarvis/api/digest`, { headers });
+      assert.equal(metaRes.status, 200);
+      const meta = await metaRes.json();
+      assert.equal(meta.audio_available, true);
+      assert.match(meta.text, /Good morning/);
+
+      const audioRes = await fetch(`${url}/api/jarvis/api/digest/audio`, { headers });
+      assert.equal(audioRes.status, 200);
+      assert.match(audioRes.headers.get('content-type') || '', /audio\/mpeg/);
+      const bytes = Buffer.from(await audioRes.arrayBuffer());
+      assert.equal(bytes.length, audio.length);
+      assert.deepEqual(bytes, audio);
+    });
+  } finally {
+    upstream.close();
+  }
+});
+
+test('digest proxy reports a missing OpenJarvis link clearly', async () => {
+  await withServer(async (url) => {
+    const res = await fetch(`${url}/api/jarvis/api/digest`);
+    assert.equal(res.status, 503);
+    const body = await res.json();
+    assert.match(body.error, /No OpenJarvis server configured/);
+  });
+});
+
+test('jarvis proxy blocks non-allow-listed routes', async () => {
+  await withServer(async (url) => {
+    const res = await fetch(`${url}/api/jarvis/v1/secrets`, {
+      headers: { 'X-OpenJarvis-Url': 'http://127.0.0.1:9' },
+    });
+    assert.equal(res.status, 404);
+  });
+});

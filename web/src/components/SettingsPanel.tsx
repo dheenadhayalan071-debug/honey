@@ -63,6 +63,11 @@ export function SettingsPanel({
 
   if (!open) return null;
 
+  const nativeShell =
+    typeof document !== 'undefined' && document.documentElement.dataset.honeyShell === 'native';
+  const shellPlatform =
+    (typeof document !== 'undefined' && document.documentElement.dataset.honeyShellPlatform) || 'device';
+
   const baseProviders = config?.providers?.length ? config.providers : FALLBACK_PROVIDERS;
   const providers = config?.serverBrain.available
     ? [{ id: 'server', label: 'Server default', hint: config.serverBrain.provider || 'linked' }, ...baseProviders]
@@ -307,6 +312,9 @@ export function SettingsPanel({
           {/* ----------------------------------------------------- data */}
           <section className="section">
             <div className="section-title">Data &amp; app</div>
+            {nativeShell && (
+              <div className="status-line ok">◈ Native shell · {shellPlatform} — voice runs on the phone's engines</div>
+            )}
             {canInstall && (
               <div className="btn-row">
                 <button className="btn accent" type="button" onClick={onInstall}>
@@ -315,6 +323,19 @@ export function SettingsPanel({
               </div>
             )}
             <div className="btn-row">
+              {nativeShell && (
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() => {
+                    (window as any).ReactNativeWebView?.postMessage(
+                      JSON.stringify({ channel: 'honey', type: 'shell:changeServer' }),
+                    );
+                  }}
+                >
+                  Change server address
+                </button>
+              )}
               <button
                 className="btn danger"
                 type="button"

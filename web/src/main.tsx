@@ -7,6 +7,10 @@ import '@fontsource/rajdhani/latin-600.css';
 import '@fontsource/rajdhani/latin-700.css';
 import './styles.css';
 import App from './App';
+import { installNativeBridge } from './lib/native';
+
+// Inside the Expo/APK shell this swaps browser speech for the phone's engines.
+installNativeBridge();
 
 const root = document.getElementById('root');
 if (root) createRoot(root).render(<App />);

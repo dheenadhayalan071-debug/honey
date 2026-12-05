@@ -1,0 +1,36 @@
+{
+  "name": "honey-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "description": "Honey — native shell for the OpenJarvis assistant (iOS + Android)",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "typecheck": "tsc --noEmit",
+    "apk": "eas build -p android --profile preview",
+    "store": "eas build --profile production",
+    "submit": "eas submit --profile production",
+    "doctor": "expo-doctor"
+  },
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "expo": "~58.1.1",
+    "expo-build-properties": "~58.0.12",
+    "expo-haptics": "~58.0.8",
+    "expo-speech": "~58.0.4",
+    "expo-speech-recognition": "^58.1.2",
+    "expo-splash-screen": "~58.0.15",
+    "expo-status-bar": "~58.0.5",
+    "react": "19.3.1",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-webview": "14.0.1"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.3",
+    "expo-dev-client": "~58.0.22",
+    "typescript": "~5.9.3"
+  }
+}

@@ -75,3 +75,29 @@ export function HexGlyph({ className }: { className?: string }) {
     </svg>
   );
 }
+
+export function PlayIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <path d="M8 4.8c0-1 1.1-1.6 2-1.1l9 6.2c.8.5.8 1.7 0 2.2l-9 6.2c-.9.5-2-.1-2-1.1z" />
+    </svg>
+  );
+}
+
+export function PauseIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <rect x="6" y="5" width="4" height="14" rx="1.5" />
+      <rect x="14" y="5" width="4" height="14" rx="1.5" />
+    </svg>
+  );
+}
+
+export function SunriseIcon({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M12 3v3M4.9 6.9l2.1 2.1M19.1 6.9L17 9M2.5 17h19M5.5 17a6.5 6.5 0 0 1 13 0" />
+      <path d="M8 21h8" />
+    </svg>
+  );
+}

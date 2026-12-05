@@ -28,7 +28,11 @@ brain yourself — no data leaving your network.
   VPS, laptop + tunnel) or drop in an OpenAI / Groq / OpenRouter / Gemini /
   Anthropic / Ollama key.
 - **Installable.** Web app manifest + service worker → *Add to Home Screen* gives a
-  full-screen, offline-capable app on iOS and Android.
+  full-screen, offline-capable app on iOS and Android. Or install the native shell
+  from an APK / the stores (see below).
+- **Morning briefing, in the HUD.** OpenJarvis renders your digest to audio; Honey
+  plays it inside the reactor interface with a scrubber, and falls back to reading
+  the text aloud when the brain has no voice.
 - **Cloud-ready.** One-command Vercel deploy for the app, Docker compose for the
   full Ollama + OpenJarvis + Honey stack, Render blueprints for both halves.
 
@@ -98,6 +102,54 @@ want a specific one.
 
 ---
 
+## Morning briefing (OpenJarvis digest, played in the HUD)
+
+OpenJarvis ships a `morning_digest` agent that merges mail, calendar, health and
+news into one script, then renders it to audio. Honey surfaces the whole thing:
+
+- Tap ☀ in the header (`/api/digest` → `/generate` → `/audio` under the hood), or
+  tap **Morning briefing** in the empty state, or just say *"Honey, morning briefing"*
+  — the intent is detected on the phone, so it works without spending a token.
+- The briefing bar shows the model and voice, a live scrubber, play/pause, and a
+  **rebuild** button that forces a fresh run of the agent.
+- Audio is fetched as a blob through Honey Core (so the OpenJarvis key never
+  reaches the browser) and played inline — it works in the native shell too.
+- No audio? The transcript still gets the full text, and one tap reads it aloud
+  with the phone's own TTS.
+- Wake-word listening pauses while the briefing plays and re-arms when it ends.
+
+Endpoints used: `GET /api/jarvis/api/digest`, `POST …/generate`,
+`GET …/audio`. Generation runs the full agent, so it can take a minute — the HUD
+says so instead of hanging silently. If OpenJarvis isn't linked yet, the bar shows
+exactly where to connect it.
+
+---
+
+## Native app — APK, Play Store, App Store
+
+[`mobile/`](mobile/README.md) is an Expo shell that wraps your deployed Honey and
+gives the web layer the **phone's real speech engines** (`expo-speech-recognition`
+for listening, `expo-speech` for replies). That matters: Android WebView and iOS
+WKWebView don't support continuous `webkitSpeechRecognition`, so a plain WebView
+wrapper would lose the wake word.
+
+```bash
+cd mobile
+npm install
+eas login
+eas build -p android --profile preview     # sideloadable APK, ~10 min
+eas build -p android --profile production  # .aab for Play
+eas build -p ios --profile production      # App Store / TestFlight
+```
+
+First launch asks for your Honey URL and verifies `/api/health`; change it later
+in Honey → Settings → Data & app → *Change server address*. The bridge maps
+web speech to native calls one-for-one, so the HUD code is identical in browser
+and app. Full details, store checklists and troubleshooting:
+[`mobile/README.md`](mobile/README.md).
+
+---
+
 ## Deploy Honey Core to the cloud
 
 ### Vercel (app + API)
@@ -149,15 +201,18 @@ optional Supabase history.
 
 ```
 web/            React 19 + Vite PWA
-  src/App.tsx       state machine: idle → listening → thinking → speaking
-  src/lib/speech.ts wake-word listener (auto-restart) + TTS queue
-  src/components/   arc reactor, transcript, composer, settings
+  src/App.tsx        state machine: idle → listening → thinking → speaking
+  src/lib/speech.ts  wake-word listener (auto-restart) + TTS queue
+  src/lib/digest.ts  morning briefing: metadata → audio blob → player
+  src/lib/native.ts  speech shims that forward to the Expo shell
+  src/components/    reactor, transcript, digest player, composer, settings
 server/         Honey Core (Node, ESM)
   brain/providers.js  OpenAI-compatible + Anthropic adapters, SSE parsing
   brain/persona.js    the system prompt + local intent detection
   brain/demo.js       offline engine (time, maths, timers, notes, dice)
   routes/chat.js      POST /api/chat → text/event-stream
   routes/jarvis.js    allow-listed tunnel to /v1/*, digest, research
+mobile/         Expo shell (iOS/Android) + native voice bridge
 api/index.js    Vercel serverless entry
 deploy/         Dockerfile, compose stack, Render blueprints, Supabase schema
 ```
@@ -170,6 +225,12 @@ deploy/         Dockerfile, compose stack, Render blueprints, Supabase schema
 { "type": "action", "action": { "type": "timer", "seconds": 300 } }
 { "type": "done",   "text": "All systems nominal." }
 ```
+
+Other routes: `GET /api/system/config` (capabilities), `GET /api/system/health`,
+`POST /api/system/brain/test`, `GET|DELETE /api/system/history`, and the
+allow-listed OpenJarvis tunnel `GET|POST /api/jarvis/{v1/models, v1/info,
+api/digest, api/digest/generate, api/digest/audio, api/digest/history,
+api/research, health}`.
 
 Actions are executed **on the phone** (timers, notes, memory, opening links), so
 the HUD stays responsive even with a slow model. If the brain fails, Honey says so
@@ -215,14 +276,15 @@ npm run build    # PWA → web/dist
 npm start        # production server
 npm test         # 13 backend tests, incl. mock OpenJarvis SSE upstream
 npx tsc --noEmit -p web/tsconfig.json
+cd mobile && npm install && npx tsc --noEmit   # Expo shell typechecks
 ```
 
 ---
 
 ## Roadmap
 
-- [ ] Native wrapper (Expo) sharing the same API
-- [ ] OpenJarvis morning-digest audio playback in the HUD
+- [x] Native wrapper (Expo) sharing the same API — `mobile/`
+- [x] OpenJarvis morning-digest audio playback in the HUD
 - [ ] On-device wake-word model (Porcupine/ONNX) for iOS parity
 - [ ] Multi-user profiles with per-device tokens
 

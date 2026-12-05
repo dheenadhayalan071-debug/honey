@@ -19,10 +19,14 @@ const ALLOWED = [
   /^v1\/savings$/,
   /^v1\/chat\/completions$/,
   /^v1\/channels(\/status)?$/,
+  /^api\/digest$/,
   /^api\/digest\/(generate|history|schedule|audio)$/,
   /^api\/research$/,
   /^api\/approvals\/pending$/,
 ];
+
+/** Digest generation runs the whole morning_digest agent — give it time. */
+const LONG_RUNNING = /^api\/digest\/generate$/;
 
 function targetConfig(req) {
   const headerUrl = typeof req.headers['x-openjarvis-url'] === 'string' ? req.headers['x-openjarvis-url'] : '';
@@ -48,7 +52,8 @@ jarvisRouter.use(async (req, res) => {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), config.limits.upstreamTimeoutMs);
+  const timeoutMs = LONG_RUNNING.test(path) ? 240_000 : config.limits.upstreamTimeoutMs;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const upstream = await fetch(`${url}/${path}`, {
