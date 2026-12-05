@@ -91,9 +91,23 @@ You'll finish with an **API root** (e.g. `https://my-jarvis.onrender.com`) and a
 
 ```bash
 ./scripts/check-brain.sh https://my-jarvis.onrender.com "$OPENJARVIS_API_KEY"
+npm run doctor                     # the full chain: Honey → OpenJarvis → model
 ```
 
 ### 2. Point Honey at it
+
+**Full walkthrough, including every error message and its fix:
+[`docs/CONNECT.md`](docs/CONNECT.md).** The short version:
+
+```bash
+# Honey host — this one line is the whole configuration
+OPENJARVIS_URL=https://my-jarvis.example.com
+OPENJARVIS_API_KEY=oj_sk_…        # from `jarvis auth create-key`
+npm start
+```
+
+Phones on **Server default** adopt it automatically; you can still override per
+device.
 
 **From the phone:** ⚙ → Brain → **OpenJarvis** → paste endpoint + key → **Test link**.
 
@@ -286,7 +300,9 @@ server/         Honey Core (Node, ESM)
 mobile/         Expo shell (iOS/Android) + native voice bridge
 api/index.js    Vercel serverless entry
 deploy/         Dockerfile, compose stack, Render blueprints, Supabase schema
+docs/CONNECT.md     connect OpenJarvis end to end + troubleshooting
 docs/openjarvis.md  full OpenJarvis → Honey capability map
+scripts/doctor.sh   nine-point health check for the whole chain
 ```
 
 `POST /api/chat` streams four frame types:

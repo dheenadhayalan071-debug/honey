@@ -59,8 +59,57 @@ test('openjarvis brain is resolved from a phone-supplied endpoint', () => {
     brain: { provider: 'openjarvis', baseUrl: 'https://jarvis.example.com/', apiKey: 'k' },
   });
   assert.equal(brain.kind, 'openai');
-  assert.equal(brain.baseUrl, 'https://jarvis.example.com');
+  // People paste the bare host; the adapter adds the OpenAI-compatible prefix.
+  assert.equal(brain.baseUrl, 'https://jarvis.example.com/v1');
   assert.equal(brain.source, 'phone');
+});
+
+test('the /v1 prefix is added once and only when missing', () => {
+  const withPrefix = (baseUrl) => resolveBrain({ brain: { provider: 'openjarvis', baseUrl } }).baseUrl;
+  assert.equal(withPrefix('https://jarvis.example.com'), 'https://jarvis.example.com/v1');
+  assert.equal(withPrefix('https://jarvis.example.com/v1'), 'https://jarvis.example.com/v1');
+  assert.equal(withPrefix('https://jarvis.example.com/v1/'), 'https://jarvis.example.com/v1');
+  assert.equal(withPrefix('http://localhost:8123'), 'http://localhost:8123/v1');
+  // Anthropic keeps its own pathing.
+  assert.equal(
+    resolveBrain({ brain: { provider: 'anthropic', baseUrl: 'https://api.anthropic.com' } }).baseUrl,
+    'https://api.anthropic.com',
+  );
+});
+
+test('an empty /models list falls back to /v1/info before failing', async () => {
+  const seenPaths = [];
+  const { server, url } = await upstream((req, res) => {
+    seenPaths.push(req.url);
+    if (req.url === '/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ object: 'list', data: [] })); // cloud engines do this
+      return;
+    }
+    if (req.url === '/info') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ model: 'gpt-4o-mini', agent: 'orchestrator', engine: 'cloud' }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Online.' } }] })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+
+  try {
+    const result = await streamChat({
+      brain: { provider: 'openjarvis', kind: 'openai', label: 'OpenJarvis', baseUrl: url, apiKey: '', model: '' },
+      messages: [{ role: 'user', content: 'status' }],
+      signal: new AbortController().signal,
+      onDelta: () => {},
+    });
+    assert.equal(result.text, 'Online.');
+    assert.equal(result.model, 'gpt-4o-mini');
+    assert.deepEqual(seenPaths, ['/models', '/info', '/chat/completions']);
+  } finally {
+    server.close();
+  }
 });
 
 test('streaming chat consumes OpenAI-style SSE (OpenJarvis contract)', async () => {

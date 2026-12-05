@@ -5,6 +5,9 @@ project documents on its README — installers, presets, the eight agents, skill
 channels, local-first savings — has a home in Honey. This page is the map, plus the honest note
 about what is deliberately *not* in the phone.
 
+> Wiring it up for the first time? [`docs/CONNECT.md`](CONNECT.md) is the
+> step-by-step guide (hosting, keys, env vars, `npm run doctor`, troubleshooting).
+
 ---
 
 ## 1. Installing OpenJarvis

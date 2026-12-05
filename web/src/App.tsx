@@ -792,7 +792,9 @@ export default function App() {
       : 'Type your command';
 
   const brainShort = brainLabel === 'Honey Core' || brainLabel === 'demo' ? 'Core' : brainLabel;
-  const linked = Boolean(config?.serverBrain.available) || settings.brain.provider !== 'demo';
+  const brainChoice = settings.brain.provider;
+  const linked =
+    Boolean(config?.serverBrain.available) || Boolean(brainChoice && brainChoice !== 'demo');
   const wakeOn = settings.wakeEnabled;
 
   return (

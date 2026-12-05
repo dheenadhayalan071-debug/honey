@@ -108,21 +108,34 @@ chatRouter.post('/', async (req, res) => {
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), config.limits.upstreamTimeoutMs);
-  req.on('close', () => controller.abort());
+  // Abort upstream work only when the *response* connection goes away. Listening
+  // on `req` fires as soon as the request body is consumed, which killed every
+  // real-brain stream before the first token arrived.
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
 
   if (!wantsStream) {
     try {
-      const reply =
-        brain.kind === 'demo'
-          ? demoReply(lastUser, context)
-          : { text: (await streamChat({ brain, messages: withSystem(messages, context), signal: controller.signal, onDelta: () => {} })).text };
+      let reply;
+      if (brain.kind === 'demo') {
+        reply = demoReply(lastUser, context);
+      } else {
+        const result = await streamChat({
+          brain,
+          messages: withSystem(messages, context),
+          signal: controller.signal,
+          onDelta: () => {},
+        });
+        reply = { text: result.text, model: result.model };
+      }
       saveTurn({ sessionId: body.sessionId, role: 'user', content: lastUser, brain: brain.provider });
       saveTurn({ sessionId: body.sessionId, role: 'assistant', content: reply.text, brain: brain.provider });
       return res.json({
         text: reply.text,
         actions: [...(localAction ? [localAction] : []), ...(reply.actions || [])],
         fx: reply.fx || null,
-        brain: { provider: brain.provider, label: brain.label, model: brain.model || null },
+        brain: { provider: brain.provider, label: brain.label, model: reply.model || brain.model || null },
       });
     } catch (error) {
       const fallback = demoReply(lastUser, context);
@@ -139,7 +152,7 @@ chatRouter.post('/', async (req, res) => {
 
   const send = sse(res);
   let closed = false;
-  req.on('close', () => {
+  res.on('close', () => {
     closed = true;
   });
   const isClosed = () => closed || res.writableEnded;
@@ -182,6 +195,8 @@ chatRouter.post('/', async (req, res) => {
         onThought: (chunk) => send({ type: 'thought', text: chunk }),
       });
       text = result.text || text;
+      // detectModel() may have resolved "auto" — surface the real model.
+      if (result.model) usedBrain = { ...brain, model: result.model };
       if (!text.trim()) throw new Error('The brain returned an empty answer.');
     }
   } catch (error) {

@@ -100,6 +100,9 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
   const registered = agents.data?.registered || [];
   const running = agents.data?.running || [];
   const registeredKeys = new Set(registered.map((agent) => agent.key));
+  // Real servers register far more than the eight documented agents; show the
+  // extras too rather than pretending the catalogue is the whole world.
+  const extraRegistered = registered.filter((agent) => !agentSpec(agent.key));
 
   return createPortal(
     <>
@@ -268,6 +271,22 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
                   })}
                 </div>
               </section>
+
+              {extraRegistered.length > 0 && (
+                <section className="section">
+                  <div className="section-title">Also registered · {extraRegistered.length}</div>
+                  <div className="deck-chips">
+                    {extraRegistered.map((agent) => (
+                      <span key={agent.key} className="chip static" title={agent.class || agent.key}>
+                        {agent.key}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="hint" style={{ margin: 0 }}>
+                    On your server but outside the README's eight. Honey lists them so nothing is hidden.
+                  </p>
+                </section>
+              )}
 
               <section className="section">
                 <div className="section-title">Running now</div>

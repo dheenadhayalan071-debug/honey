@@ -92,6 +92,33 @@ Design choices:
 - **Audio ducks the mic.** Wake-word listening pauses for the whole playback and
   re-arms 0.7s after pause/end, mirroring the TTS behaviour.
 
+## Choosing the brain
+
+Resolution order is phone → server env → offline core, and it is deliberately
+forgiving:
+
+```
+phone's saved brain (Settings)          provider !== ''  → use it
+        │ empty ("auto")
+        ▼
+server env  OPENJARVIS_URL              → provider auto-set to "openjarvis",
+        │                                 model from OPENJARVIS_MODEL, else
+        │                                 /v1/models → /v1/info → provider default
+        │ unset
+        ▼
+offline core (demo)                     always available, never a dead screen
+```
+
+Two details earned from wiring this against a real OpenJarvis 1.0.4 host:
+
+- **`/v1/models` can be empty.** A cloud-engine deployment is bound to a model
+  but does not enumerate it, so `detectModel()` falls through to `/v1/info`.
+  Without that, every call failed with *"reports no models"* even though chat
+  worked when the model was pinned by hand.
+- **Base URLs arrive without `/v1`.** People paste `https://jarvis.example.com`;
+  `withApiPrefix()` appends `/v1` once, so the API call never lands on the web UI
+  (which answers with HTML and produced `Unexpected token '<'`).
+
 ## Command deck (agents, skills, telemetry)
 
 The deck is one sheet with three tabs, mounted from `web/src/components/Deck.tsx`.

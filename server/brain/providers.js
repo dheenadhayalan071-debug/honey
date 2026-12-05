@@ -76,6 +76,19 @@ function trimUrl(url = '') {
   return url.trim().replace(/\/+$/, '');
 }
 
+/**
+ * OpenAI-compatible servers expect the API prefix in the base URL ("…/v1").
+ * People paste the bare host (`https://jarvis.example.com`), so add it when the
+ * path doesn't already carry a version segment.
+ */
+export function withApiPrefix(url = '') {
+  const trimmed = trimUrl(url);
+  if (!trimmed) return '';
+  const path = trimmed.replace(/^https?:\/\/[^/]+/i, '');
+  if (/\/v\d+[a-z]*\b/i.test(path) || /\/openai$/i.test(path)) return trimmed;
+  return `${trimmed}/v1`;
+}
+
 /** Pick the brain for this request: phone-supplied > server env > demo. */
 export function resolveBrain(body = {}) {
   const supplied = body.brain || {};
@@ -108,7 +121,7 @@ export function resolveBrain(body = {}) {
     provider,
     kind: spec.kind,
     label: spec.label,
-    baseUrl,
+    baseUrl: spec.kind === 'openai' ? withApiPrefix(baseUrl) : baseUrl,
     apiKey,
     model,
     temperature: Number.isFinite(supplied.temperature) ? supplied.temperature : config.brain.temperature,
@@ -175,15 +188,37 @@ async function detectModel(brain, signal) {
   const cached = modelCache.get(key);
   if (cached && Date.now() - cached.at < 300_000) return cached.model;
 
-  const res = await fetch(`${brain.baseUrl}/models`, {
-    headers: brain.apiKey ? { Authorization: `Bearer ${brain.apiKey}` } : {},
-    signal,
-  });
+  const authHeaders = brain.apiKey ? { Authorization: `Bearer ${brain.apiKey}` } : {};
+
+  const res = await fetch(`${brain.baseUrl}/models`, { headers: authHeaders, signal });
   if (!res.ok) throw await upstreamError(res, brain.label);
   const data = await res.json();
   const list = Array.isArray(data?.data) ? data.data : [];
-  const model = list.find((m) => !/embed|whisper|tts/i.test(m.id))?.id || list[0]?.id;
-  if (!model) throw new BrainError('no_model', `${brain.label} reports no models. Is a model pulled?`, 503);
+  let model = list.find((m) => !/embed|whisper|tts/i.test(m.id))?.id || list[0]?.id;
+
+  // Some servers (OpenJarvis with a cloud engine, vLLM proxies) advertise an
+  // empty model list while still being bound to a model. Ask /v1/info before
+  // giving up — the deployed model name is right there.
+  if (!model) {
+    try {
+      const infoRes = await fetch(`${brain.baseUrl}/info`, { headers: authHeaders, signal });
+      if (infoRes.ok) {
+        const info = await infoRes.json();
+        if (typeof info?.model === 'string' && info.model) model = info.model;
+      }
+    } catch {
+      /* fall through to the provider default */
+    }
+  }
+
+  if (!model) model = PROVIDERS[brain.provider]?.defaultModel;
+  if (!model) {
+    throw new BrainError(
+      'no_model',
+      `${brain.label} reports no models. Start its engine (or set a model in Settings).`,
+      503,
+    );
+  }
   modelCache.set(key, { model, at: Date.now() });
   return model;
 }

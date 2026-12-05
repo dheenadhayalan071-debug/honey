@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Honey — a Stark-grade, voice-first mobile assistant built on OpenJarvis",
+  "description": "Honey \u2014 a Stark-grade, voice-first mobile assistant built on OpenJarvis",
   "engines": {
     "node": ">=20"
   },
@@ -12,7 +12,8 @@
     "build": "vite build",
     "start": "node server/index.js",
     "preview": "npm run build && node server/index.js",
-    "test": "node --test server/test/*.test.js"
+    "test": "node --test server/test/*.test.js",
+    "doctor": "bash scripts/doctor.sh"
   },
   "dependencies": {
     "compression": "^1.7.5",
