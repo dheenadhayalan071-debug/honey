@@ -59,6 +59,15 @@ Preset families:
 Every preset id is listed in Honey's command deck (System → Presets) so you can pick one without
 opening a terminal.
 
+`jarvis init --preset …` only works from a source checkout — the PyPI wheel ships without
+`configs/`. Honey carries the seven preset files in [`../deploy/openjarvis/presets/`](../deploy/openjarvis/presets)
+and includes `scripts/apply-preset.sh`, so either form works without cloning:
+
+```bash
+./scripts/apply-preset.sh deep-research                 # → ~/.openjarvis/config.toml (+ .bak)
+OPENJARVIS_CONFIG=$PWD/deploy/openjarvis/presets/deep-research.toml jarvis serve
+```
+
 Two commands worth knowing before you point Honey at the server:
 
 ```bash
@@ -110,11 +119,22 @@ jarvis bench skills --max-samples 5 --seeds 42 # score them before you trust the
 
 Skills live in `~/.openjarvis/skills/` as TOML + prompt files.
 
-**In Honey:** the deck's **Skills** tab lists what is installed (`GET /v1/skills`), shows the
-workflow above as copyable commands, and names the three registries. Installing and removing
-skills stays on the host — OpenJarvis's own write endpoints are placeholders today
-(`POST /v1/skills` returns `not_implemented`), and we would rather show you the real command than
-a button that pretends.
+**In Honey:** the deck's **Skills** tab lists what is installed, shows the workflow above as
+copyable commands, and names the three registries.
+
+Two 1.0.x realities, both verified against a real host:
+
+- `GET /v1/skills` lists an **in-process** `SkillRegistry`, not `~/.openjarvis/skills/`, so it
+  reports `{"skills": []}` even after a successful `jarvis skill install`. Declare your real set
+  with `HONEY_SKILLS=arxiv,grounded-citations`; the deck shows it labelled *declared*. Check the
+  host itself with `jarvis skill list`.
+- `jarvis bench skills` has its own `--engine/--model` and defaults to Ollama —
+  `--engine cloud --model gpt-4o-mini` works on a key-only host. `jarvis optimize skills --policy
+  dspy` needs `pip install "openjarvis[learning-dspy]"`.
+
+Installing and removing skills stays on the host — OpenJarvis's own write endpoints are
+placeholders (`POST /v1/skills` returns `not_implemented`), and we would rather show you the real
+command than a button that pretends.
 
 ---
 

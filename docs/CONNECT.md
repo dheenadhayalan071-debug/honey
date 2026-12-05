@@ -120,8 +120,8 @@ Two gotchas we hit, so you don't:
 
 - **`--preset` needs the source checkout.** The PyPI wheel ships without its
   `configs/` directory, so `jarvis init --preset chat-simple` answers
-  *"Preset 'chat-simple' not found"*. Use `--engine <name>`, or clone the repo
-  and run `pip install -e ".[server]"` from there.
+  *"Preset 'chat-simple' not found"*. Honey ships the seven documented presets
+  instead — see [Presets without the source checkout](#presets-without-the-source-checkout).
 - **Cloud engines need provider-shaped model names.** `--engine cloud --model
   mock-1` fails with *"Requested engine 'cloud' is unavailable"*, because the
   engine only claims models it can route (`gpt-4o-mini`, `claude-*`, …).
@@ -135,6 +135,59 @@ cloudflared tunnel --url http://localhost:8000
 ```
 
 ---
+
+## Presets without the source checkout
+
+`jarvis init --preset …` fails on a PyPI install because the wheel has no
+`configs/` directory. Honey carries the seven documented preset files verbatim
+(`deploy/openjarvis/presets/`), so either of these works:
+
+```bash
+# A. install into ~/.openjarvis/config.toml (keeps a timestamped .bak)
+./scripts/apply-preset.sh deep-research
+./scripts/apply-preset.sh morning-digest-linux --dir /etc/openjarvis
+
+# B. leave your config alone and point the process at the file
+OPENJARVIS_CONFIG=$PWD/deploy/openjarvis/presets/chat-simple.toml jarvis serve
+```
+
+`./scripts/apply-preset.sh` with no arguments lists all seven, accepts
+`deep_research` or `deep-research`, validates the TOML before writing, and
+prints the engine/model it installed. Verified against OpenJarvis 1.0.4: the
+`OPENJARVIS_CONFIG` form boots a server that honours the file's engine, model
+and port.
+
+Presets assume Ollama. On a key-only host, edit `[engine] default = "cloud"`
+and set `[intelligence] default_model` to a name your provider recognises.
+
+## Skills, for real
+
+```bash
+jarvis skill install hermes:arxiv                  # clones the registry, installs one skill
+jarvis skill sync hermes --category research       # bulk: arxiv, competitor-news-monitor, grounded-citations
+jarvis skill list                                  # what is actually installed
+jarvis skill remove arxiv
+jarvis skill bench …                               # see the note below
+```
+
+Verified end-to-end on 1.0.4: `hermes:arxiv` installs to
+`~/.openjarvis/skills/hermes/arxiv`, and `sync --category research` imported
+2/3 skills (the third was already installed).
+
+**Three things that will confuse you:**
+
+- **`/v1/skills` stays empty.** The endpoint lists an in-process Python
+  `SkillRegistry`; nothing ever registers the files in `~/.openjarvis/skills/`
+  into it, so CLI installs never appear over HTTP. Confirm on the host with
+  `jarvis skill list`, then tell Honey what you have:
+  `HONEY_SKILLS=arxiv,grounded-citations` — the command deck shows that list
+  (labelled *declared*) and explains why the API is blank.
+- **`jarvis bench skills` defaults to Ollama.** It has its own `--engine` and
+  `--model` flags, so on a cloud host:
+  `jarvis bench skills --engine cloud --model gpt-4o-mini --max-samples 5 --seeds 42`.
+  It writes a markdown report (`--output-dir`).
+- **`jarvis optimize skills --policy dspy` needs the extra:**
+  `pip install "openjarvis[learning-dspy]"`.
 
 ## 3. Lock the door
 
@@ -190,6 +243,22 @@ re-linking, no key on the device.
 Credentials stay in this browser/phone and are relayed per request as
 `X-OpenJarvis-Url` / `X-OpenJarvis-Key`. A phone-supplied brain always wins over
 the server default — handy for pointing one device at a different core.
+
+### Which model gets used
+
+An empty model field (or `OPENJARVIS_MODEL=auto`) means **pick the best one on
+offer**. Honey ranks what `/v1/models` returns — capable families first
+(Claude Opus/Sonnet, GPT-5, o3/o4, Gemini Pro, DeepSeek R1, Qwen 72B+, Llama 70B),
+small variants pushed down (`mini`, `nano`, `4b`…), embeddings/whisper/TTS
+excluded — and only then falls back to `/v1/info` and the provider default. So
+`gpt-4o` beats `gpt-4o-mini`, `qwen3:8b` beats `llama3.2:1b`, and an
+`text-embedding-3-small` never becomes your chat brain.
+
+OpenJarvis also publishes its own ranking at `GET /v1/recommended-model`; the
+deck's System tab shows it as **Best model here** with the reason it gave, so
+you can compare that with what Honey picked.
+
+To pin one anyway: Settings → Model, or `OPENJARVIS_MODEL=` in `.env`.
 
 ### Why these three fallbacks exist
 
@@ -252,7 +321,9 @@ jarvis digest                # read it in the terminal
 | Phone can't reach `http://192.168.x.x:3000` | different network, or cleartext blocked | same Wi-Fi + APK (allows cleartext) + `HONEY_CORS_ORIGINS` |
 | `429` from `/api/chat` | rate limit (40/min/IP) | raise `HONEY_CHAT_PER_MINUTE` |
 | First request on Render takes 30 s | free tier cold start | warm it with a cron ping, or use a paid instance |
-| `Preset 'chat-simple' not found` | PyPI wheel lacks `configs/` | `jarvis init --engine …` or install from source |
+| `Preset 'chat-simple' not found` | PyPI wheel lacks `configs/` | `./scripts/apply-preset.sh chat-simple`, or `OPENJARVIS_CONFIG=deploy/openjarvis/presets/chat-simple.toml jarvis serve` |
+| Skills install fine but the deck shows none | `/v1/skills` reads an in-process registry on 1.0.x, so it is always empty | `jarvis skill list` on the host, then set `HONEY_SKILLS=…` |
+| `jarvis bench skills` → *No inference engine available* | the bench defaults to Ollama and ignores `serve --engine` | add `--engine cloud --model gpt-4o-mini` (or start Ollama) |
 
 ---
 
@@ -272,6 +343,7 @@ jarvis digest                # read it in the terminal
 | `HONEY_CHAT_PER_MINUTE` | 40 | per-IP rate limit |
 | `HONEY_UPSTREAM_TIMEOUT_MS` | 90000 | brain timeout (digest/research get 240 s) |
 | `HONEY_MAX_MESSAGES` | 24 | conversation window sent upstream |
+| `HONEY_SKILLS` | — | comma-separated skills installed on the host, shown in the deck (see above) |
 | `HONEY_WAKE_WORD` | honey | the phrase the phone listens for |
 | `HONEY_DEMO_ENGINE=off` | on | disable the offline fallback core |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | — | cross-device history |

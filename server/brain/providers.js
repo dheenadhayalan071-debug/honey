@@ -194,7 +194,7 @@ async function detectModel(brain, signal) {
   if (!res.ok) throw await upstreamError(res, brain.label);
   const data = await res.json();
   const list = Array.isArray(data?.data) ? data.data : [];
-  let model = list.find((m) => !/embed|whisper|tts/i.test(m.id))?.id || list[0]?.id;
+  let model = pickBestModel(list);
 
   // Some servers (OpenJarvis with a cloud engine, vLLM proxies) advertise an
   // empty model list while still being bound to a model. Ask /v1/info before
@@ -221,6 +221,77 @@ async function detectModel(brain, signal) {
   }
   modelCache.set(key, { model, at: Date.now() });
   return model;
+}
+
+/* ------------------------------------------------------------------ models */
+
+/**
+ * Rank models by capability so `model: "auto"` picks the *best* one instead of
+ * whichever happened to be listed first. The weights are heuristics from public
+ * benchmark families, not benchmarks: they only need to order the models a
+ * single host offers, and they never override an explicitly requested model or
+ * OPENJARVIS_MODEL.
+ */
+const MODEL_FAMILIES = [
+  [/claude[-_. ]?opus/, 100],
+  [/claude[-_. ]?sonnet/, 92],
+  [/claude[-_. ]?haiku/, 62],
+  [/\bgpt[-_. ]?5\b/, 96],
+  [/\bo[34](?:[-_. ]|$)/, 90],
+  [/\bgpt[-_. ]?4\.1\b/, 88],
+  [/\bgpt[-_. ]?4o(?![-_. ]?mini)/, 80],
+  [/\bgpt[-_. ]?4o[-_. ]?mini/, 58],
+  [/\bgpt[-_. ]?4(?:[-_. ]|$)/, 72],
+  [/gemini.*pro/, 88],
+  [/gemini.*flash/, 66],
+  [/deepseek.*(r1|v3)/, 86],
+  [/deepseek/, 70],
+  [/qwen.*(235b|480b|max)/, 90],
+  [/qwen.*(72b|110b)/, 84],
+  [/qwen.*(32b|30b)/, 76],
+  [/qwen.*(14b|9b|8b|7b)/, 58],
+  [/qwen.*(4b|3b|2b|1\.5b|0\.5b)/, 42],
+  [/llama.*(405b|70b)/, 78],
+  [/llama.*(13b|8b)/, 52],
+  [/llama.*(3b|1b)/, 36],
+  [/mixtral.*8x22/, 74],
+  [/mistral.*large/, 76],
+  [/mistral.*(small|medium)/, 56],
+  [/gemma.*(27b|12b)/, 60],
+  [/gemma/, 44],
+  [/phi/, 44],
+];
+
+/** Anything that cannot hold a conversation should never be selected. */
+const NON_CHAT = /embed|bge[-_]|e5[-_]|whisper|\btts\b|rerank|paraphrase|clip|stable-diffusion|guard/i;
+
+export function scoreModel(id = '') {
+  const name = String(id).toLowerCase();
+  if (!name) return -Infinity;
+  if (NON_CHAT.test(name)) return -Infinity;
+
+  let score = 45; // unknown but plausible: better than nothing, worse than a known family
+  for (const [pattern, weight] of MODEL_FAMILIES) {
+    if (pattern.test(name) && weight > score) score = weight;
+  }
+
+  const params = name.match(/(\d+(?:\.\d+)?)\s*b\b/);
+  if (params) score += Math.min(6, Math.log10(Math.max(1, Number(params[1]))) * 2);
+  if (/reasoning|thinking|r1/.test(name)) score += 3;
+  if (/mini|nano|tiny|small|lite/.test(name)) score -= 6;
+  if (/latest/.test(name)) score += 0.5;
+  return score;
+}
+
+/** Best conversational model from a `/v1/models` list, or null if none usable. */
+export function pickBestModel(models = []) {
+  const usable = models
+    .map((entry) => (typeof entry === 'string' ? entry : entry?.id))
+    .filter((id) => typeof id === 'string' && id.length > 0)
+    .map((id) => ({ id, score: scoreModel(id) }))
+    .filter((entry) => Number.isFinite(entry.score))
+    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  return usable[0]?.id || null;
 }
 
 /** Yield parsed JSON payloads from a text/event-stream response. */

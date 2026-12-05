@@ -47,6 +47,17 @@ export const config = {
     agent: env.OPENJARVIS_AGENT || '',
   },
 
+  /**
+   * Skills you installed on the OpenJarvis host. The 1.0.x `/v1/skills` endpoint
+   * lists an in-process Python registry, not `~/.openjarvis/skills/`, so it
+   * reports an empty list even after `jarvis skill install …`. Declaring them
+   * here lets the command deck show the real set.
+   */
+  skills: (env.HONEY_SKILLS || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean),
+
   /** Optional Supabase persistence for cross-device chat history. */
   supabase: {
     url: (env.SUPABASE_URL || '').replace(/\/+$/, ''),

@@ -194,6 +194,11 @@ Skills follow the [agentskills.io](https://agentskills.io) open standard and liv
 `~/.openjarvis/skills/`. Installing stays on the host — OpenJarvis's own write
 endpoints are still placeholders, and Honey won't show a button that lies.
 
+One caveat worth knowing: on 1.0.x, `GET /v1/skills` reports an in-process registry
+and stays empty even after `jarvis skill install`. Set
+`HONEY_SKILLS=arxiv,grounded-citations` and the deck shows the real set (labelled
+*declared*). Details in [`docs/CONNECT.md`](docs/CONNECT.md#skills-for-real).
+
 ### Deep research, in the transcript
 
 Say **“research solid-state battery startups”** (or “look into …”). Honey streams
@@ -300,6 +305,7 @@ server/         Honey Core (Node, ESM)
 mobile/         Expo shell (iOS/Android) + native voice bridge
 api/index.js    Vercel serverless entry
 deploy/         Dockerfile, compose stack, Render blueprints, Supabase schema
+deploy/openjarvis/presets/  the seven documented preset configs (and scripts/apply-preset.sh)
 docs/CONNECT.md     connect OpenJarvis end to end + troubleshooting
 docs/openjarvis.md  full OpenJarvis → Honey capability map
 scripts/doctor.sh   nine-point health check for the whole chain

@@ -48,6 +48,8 @@ export interface ServerConfig {
   demo: boolean;
   serverBrain: { available: boolean; provider?: string; model?: string };
   openjarvis: { configured: boolean; model: string };
+  /** Skills declared with HONEY_SKILLS (see docs/CONNECT.md — /v1/skills is empty on 1.0.x). */
+  skills?: { declared: string[] };
   sync: boolean;
   requiresToken: boolean;
   providers: ProviderSpec[];

@@ -5,10 +5,12 @@ import {
   type JarvisAgents,
   type JarvisAuth,
   type JarvisInfo,
+  type JarvisRecommended,
   type JarvisSavings,
   fetchJarvisAgents,
   fetchJarvisChannels,
   fetchJarvisInfo,
+  fetchJarvisRecommended,
   fetchJarvisSavings,
   fetchJarvisSkills,
   isJarvisLinked,
@@ -43,6 +45,7 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
   const [skills, setSkills] = useState<Load<string[]>>({ state: 'idle' });
   const [channels, setChannels] = useState<Load<string[]>>({ state: 'idle' });
   const [savings, setSavings] = useState<Load<JarvisSavings>>({ state: 'idle' });
+  const [recommended, setRecommended] = useState<Load<JarvisRecommended>>({ state: 'idle' });
   const [query, setQuery] = useState('');
   const abortRef = useRef<AbortController | null>(null);
 
@@ -67,6 +70,7 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
     settle(setSkills, fetchJarvisSkills(auth, signal));
     settle(setChannels, fetchJarvisChannels(auth, signal).then(toChannelNames));
     settle(setSavings, fetchJarvisSavings(auth, signal));
+    settle(setRecommended, fetchJarvisRecommended(auth, signal));
   }, [settings.brain, settings.accessToken]);
 
   useEffect(() => {
@@ -103,6 +107,14 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
   // Real servers register far more than the eight documented agents; show the
   // extras too rather than pretending the catalogue is the whole world.
   const extraRegistered = registered.filter((agent) => !agentSpec(agent.key));
+
+  // `/v1/skills` lists an in-process registry on 1.0.x, so a CLI install shows up
+  // empty. HONEY_SKILLS lets the operator declare the real set; the API wins when
+  // it does return something.
+  const apiSkills = skills.data || [];
+  const declaredSkills = config?.skills?.declared || [];
+  const visibleSkills = apiSkills.length ? apiSkills : declaredSkills;
+  const skillsFromDeclaration = !apiSkills.length && declaredSkills.length > 0;
 
   return createPortal(
     <>
@@ -188,6 +200,12 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
                     <Row label="Engine" value={info.data?.engine || 'unknown'} />
                     <Row label="Model" value={info.data?.model || 'default'} />
                     <Row label="Agent" value={info.data?.agent || 'simple (no agent)'} />
+                    {recommended.state === 'ok' && recommended.data?.model ? (
+                      <Row
+                        label="Best model here"
+                        value={`${recommended.data.model}${recommended.data.reason ? ` · ${recommended.data.reason}` : ''}`}
+                      />
+                    ) : null}
                     <Row
                       label="Channels"
                       value={
@@ -315,24 +333,32 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
           {tab === 'skills' && (
             <>
               <section className="section">
-                <div className="section-title">Installed on your server</div>
-                {skills.state === 'ok' ? (
-                  skills.data?.length ? (
+                <div className="section-title">
+                  Installed on your server
+                  {skillsFromDeclaration ? ' · declared' : ''}
+                </div>
+                {visibleSkills.length ? (
+                  <>
                     <div className="deck-chips">
-                      {skills.data.map((name) => (
+                      {visibleSkills.map((name) => (
                         <span key={name} className="chip static">
                           {name}
                         </span>
                       ))}
                     </div>
-                  ) : (
                     <p className="hint" style={{ margin: 0 }}>
-                      No skills yet. Install one with <code>jarvis skill install hermes:arxiv</code>.
+                      {skillsFromDeclaration
+                        ? 'Declared with HONEY_SKILLS. OpenJarvis 1.0.x lists an in-process registry on /v1/skills, which stays empty for CLI installs.'
+                        : `Reported by /v1/skills. Check the same list on the host with ${'`'}jarvis skill list${'`'}.`}
                     </p>
-                  )
+                  </>
                 ) : (
                   <p className="hint" style={{ margin: 0 }}>
-                    {skills.state === 'error' ? skills.error || 'Skill registry unreachable.' : 'Reading /v1/skills…'}
+                    {skills.state === 'error'
+                      ? skills.error || 'Skill registry unreachable.'
+                      : skills.state === 'loading'
+                        ? 'Reading /v1/skills…'
+                        : 'The API reports none — on 1.0.x it lists an in-process registry, so CLI installs do not appear here. Install with the command below, confirm with `jarvis skill list`, and set HONEY_SKILLS to show them.'}
                   </p>
                 )}
               </section>

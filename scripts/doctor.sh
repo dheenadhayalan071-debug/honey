@@ -142,8 +142,10 @@ if [[ -n "$OJ" ]]; then
     SKILLS="$(json "len(d.get('skills') or [])")"
     if [[ "${SKILLS:-0}" -gt 0 ]]; then
       ok "jarvis skills" "$SKILLS installed"
+    elif [[ -n "${HONEY_SKILLS:-}" ]]; then
+      ok "jarvis skills" "API lists 0 (known 1.0.x registry gap) · Honey shows declared: $HONEY_SKILLS"
     else
-      warn "jarvis skills" "none installed — try \`jarvis skill install hermes:arxiv\`"
+      warn "jarvis skills" "/v1/skills reports 0 — on 1.0.x it lists an in-process registry, so check \`jarvis skill list\` and set HONEY_SKILLS"
     fi
   else
     fail "jarvis skills" "/v1/skills → ${CODE}"

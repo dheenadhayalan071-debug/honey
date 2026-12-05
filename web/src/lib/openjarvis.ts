@@ -110,6 +110,15 @@ export const fetchJarvisChannels = (auth: JarvisAuth, signal?: AbortSignal) =>
 export const fetchJarvisSavings = (auth: JarvisAuth, signal?: AbortSignal) =>
   jarvisGet<JarvisSavings>('v1/savings', auth, signal);
 
+export interface JarvisRecommended {
+  model?: string;
+  reason?: string;
+}
+
+/** OpenJarvis ranks the models it can actually serve; the deck shows its pick. */
+export const fetchJarvisRecommended = (auth: JarvisAuth, signal?: AbortSignal) =>
+  jarvisGet<JarvisRecommended>('v1/recommended-model', auth, signal);
+
 /* ---------------------------------------------------------------- research */
 
 export interface ResearchSource {

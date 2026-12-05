@@ -16,7 +16,7 @@ const probeConfig = (env) =>
   JSON.parse(
     execFileSync(
       process.execPath,
-      ['--input-type=module', '-e', "import('./server/config.js').then(m => console.log(JSON.stringify({provider: m.config.brain.provider, hasBrain: m.config.hasServerBrain, url: m.config.openjarvis.url, model: m.config.brain.model})))"],
+      ['--input-type=module', '-e', "import('./server/config.js').then(m => console.log(JSON.stringify({provider: m.config.brain.provider, hasBrain: m.config.hasServerBrain, url: m.config.openjarvis.url, model: m.config.brain.model, skills: m.config.skills})))"],
       { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8' },
     ).trim(),
   );
@@ -51,6 +51,12 @@ test('the doctor script is executable and syntactically valid', () => {
   }
 });
 
+test('doctor explains the 1.0.x skills registry gap instead of blaming the user', () => {
+  const source = read('scripts/doctor.sh');
+  assert.match(source, /in-process registry/);
+  assert.match(source, /HONEY_SKILLS/);
+});
+
 test('npm run doctor is wired up', () => {
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.scripts.doctor, 'bash scripts/doctor.sh');
@@ -71,4 +77,42 @@ test('docs/CONNECT.md covers hosting, linking, keys and failures', () => {
   }
   // The README must point at it, otherwise nobody finds the guide.
   assert.ok(read('README.md').includes('docs/CONNECT.md'));
+});
+
+test('HONEY_SKILLS declares host skills the API cannot report', () => {
+  const cfg = probeConfig({ HONEY_SKILLS: 'arxiv, grounded-citations ,competitor-news-monitor' });
+  assert.deepEqual(cfg.skills, ['arxiv', 'grounded-citations', 'competitor-news-monitor']);
+  assert.deepEqual(probeConfig({ HONEY_SKILLS: '' }).skills, []);
+});
+
+test('the seven documented presets ship with Honey and are usable', () => {
+  const presets = [
+    'morning-digest-mac',
+    'morning-digest-linux',
+    'morning-digest-minimal',
+    'deep-research',
+    'code-assistant',
+    'scheduled-monitor',
+    'chat-simple',
+  ];
+  const listed = execFileSync('bash', ['scripts/apply-preset.sh'], { cwd: root, encoding: 'utf8' });
+  for (const preset of presets) {
+    const file = `deploy/openjarvis/presets/${preset}.toml`;
+    const body = read(file);
+    assert.match(body, /\[engine\]/, `${preset} needs an [engine] section`);
+    assert.match(body, /default\s*=/, `${preset} needs a default engine`);
+    assert.ok(listed.includes(preset), `apply-preset should list ${preset}`);
+    // --stdout must emit the file unchanged
+    const printed = execFileSync('bash', ['scripts/apply-preset.sh', preset, '--stdout'], { cwd: root, encoding: 'utf8' });
+    assert.equal(printed, body);
+  }
+});
+
+test('apply-preset normalises names and rejects unknown ones', () => {
+  const viaUnderscore = execFileSync('bash', ['scripts/apply-preset.sh', 'deep_research', '--stdout'], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.match(viaUnderscore, /default_agent = "deep_research"/);
+  assert.throws(() => execFileSync('bash', ['scripts/apply-preset.sh', 'not-a-preset'], { cwd: root, stdio: 'pipe' }));
 });

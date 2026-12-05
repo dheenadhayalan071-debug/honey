@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { demoReply } from '../brain/demo.js';
-import { resolveBrain, streamChat } from '../brain/providers.js';
+import { pickBestModel, resolveBrain, scoreModel, streamChat } from '../brain/providers.js';
 
 const ctx = {
   address: 'sir',
@@ -181,4 +181,22 @@ test('brain errors surface as friendly messages', async () => {
   } finally {
     server.close();
   }
+});
+
+test('auto model selection prefers the strongest model on offer', () => {
+  assert.equal(pickBestModel(['qwen3:8b', 'llama3.2:1b']), 'qwen3:8b');
+  assert.equal(pickBestModel(['gpt-4o-mini', 'gpt-4o']), 'gpt-4o');
+  assert.equal(pickBestModel(['gpt-4o', 'gpt-4o-mini', 'gpt-5']), 'gpt-5');
+  assert.equal(pickBestModel(['claude-sonnet-4-5', 'gpt-4o']), 'claude-sonnet-4-5');
+  assert.equal(pickBestModel(['qwen3.5:4b', 'llama3.1:8b']), 'llama3.1:8b');
+  assert.equal(pickBestModel(['deepseek-r1:70b', 'llama3.1:8b']), 'deepseek-r1:70b');
+});
+
+test('auto model selection ignores non-chat models and degrades safely', () => {
+  assert.equal(pickBestModel(['text-embedding-3-small', 'qwen3:8b']), 'qwen3:8b');
+  assert.equal(pickBestModel(['text-embedding-3-small', 'whisper-1']), null);
+  assert.equal(pickBestModel([]), null);
+  assert.equal(scoreModel('text-embedding-3-small'), -Infinity);
+  // unknown-but-plausible names still rank above nothing
+  assert.ok(scoreModel('acme-7b-chat') > 0);
 });
