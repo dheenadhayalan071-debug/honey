@@ -127,6 +127,27 @@ export interface ResearchSource {
   source?: string;
 }
 
+/**
+ * Translate the failure modes we actually saw on a live OpenJarvis host into
+ * something a person can act on.
+ */
+export function friendlyResearchError(message: string): string {
+  const raw = (message || 'Research failed.').replace(/^TypeError:\s*/i, '').trim();
+  if (/num_ctx|unexpected keyword argument/i.test(raw)) {
+    return "Deep research crashed on the host: its agent sends an Ollama-only option (num_ctx) to the model. That works on Ollama/vLLM but not on a cloud engine — switch the host to a local engine, or just ask the question normally here.";
+  }
+  if (/Ollama embedder unavailable/i.test(raw)) {
+    return 'Research is running on keyword search only (the host has no local embedder) — answers will be thinner than usual.';
+  }
+  if (/timed? ?out|deadline/i.test(raw)) {
+    return 'The research agent ran out of time. Try a narrower question, or raise HONEY_UPSTREAM_TIMEOUT_MS.';
+  }
+  if (/401|403|api key|unauthori[sz]ed/i.test(raw)) {
+    return 'The host rejected its own model credentials while researching. Check the provider key on the OpenJarvis box.';
+  }
+  return raw;
+}
+
 export interface ResearchHandlers {
   onSearchCall?: (query: string) => void;
   onSearchResult?: (hits: number, titles: string[]) => void;
@@ -138,6 +159,8 @@ export interface ResearchHandlers {
 export interface ResearchResult {
   text: string;
   sources: ResearchSource[];
+  /** Friendly form of the last `error` frame, if the agent failed. */
+  error?: string | null;
 }
 
 function normaliseSources(raw: unknown): ResearchSource[] {
@@ -185,6 +208,7 @@ export async function streamResearch({
   let buffer = '';
   let text = '';
   let sources: ResearchSource[] = [];
+  let lastError: string | null = null;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -232,9 +256,12 @@ export async function streamResearch({
               handlers.onSources?.(sources);
             }
             break;
-          case 'error':
-            handlers.onError?.(String(event.message || 'Research failed.'));
+          case 'error': {
+            const friendly = friendlyResearchError(String(event.message || 'Research failed.'));
+            lastError = friendly;
+            handlers.onError?.(friendly);
             break;
+          }
           default:
             break;
         }
@@ -243,7 +270,7 @@ export async function streamResearch({
     }
   }
 
-  return { text: text.trim(), sources };
+  return { text: text.trim(), sources, error: lastError };
 }
 
 const RESEARCH_PREFIX =

@@ -461,13 +461,14 @@ export default function App() {
         });
 
         const final = (result.text || synthesis).trim();
-        if (!final && failure) throw new Error(failure);
+        if (!final && (failure || result.error)) throw new Error(failure || result.error || 'Research failed.');
         patch({
           text: final || 'The research agent returned nothing for that topic.',
           pending: false,
           brain: `deep_research${result.sources.length ? ` · ${result.sources.length} sources` : ''}`,
         });
         if (!result.sources.length) patchProgress('Research complete');
+        if (failure || result.error) patchProgress(`Research incomplete — ${failure || result.error}`);
 
         if (settingsRef.current.ttsEnabled && speakerRef.current) {
           const tail = speakBuffer.trim();

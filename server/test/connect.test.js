@@ -51,6 +51,11 @@ test('the doctor script is executable and syntactically valid', () => {
   }
 });
 
+test('the cloud-engine research crash is documented and diagnosed', () => {
+  assert.match(read('scripts/doctor.sh'), /num_ctx/);
+  assert.match(read('docs/CONNECT.md'), /num_ctx/);
+});
+
 test('doctor explains the 1.0.x skills registry gap instead of blaming the user', () => {
   const source = read('scripts/doctor.sh');
   assert.match(source, /in-process registry/);

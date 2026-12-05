@@ -199,12 +199,19 @@ RESEARCH="$(curl -sS --max-time 30 -o "$BODY" -w '%{http_code}' \
   -d '{"query":"what is a solid-state battery"}' \
   "$HONEY/api/jarvis/api/research" 2>/dev/null || echo 000)"
 CODE="$RESEARCH"
+RESEARCH_ERR="$(grep -oE '"message": *"[^"]*"' "$BODY" 2>/dev/null | head -1 | sed 's/"message": *"//; s/"$//')"
+SYNTH="$(grep -c '"type": *"synthesis"' "$BODY" 2>/dev/null || true)"
 if [[ "$CODE" == "200" ]]; then
-  FRAMES="$(grep -c '^data:' "$BODY" 2>/dev/null || true)"
-  if [[ "${FRAMES:-0}" -gt 0 ]]; then
-    ok "research stream" "$FRAMES SSE frames (search → synthesis → sources)"
+  if [[ "${SYNTH:-0}" -gt 0 ]]; then
+    ok "research stream" "$SYNTH synthesis chunks (search → synthesis → sources)"
+  elif [[ -n "$RESEARCH_ERR" ]]; then
+    if [[ "$RESEARCH_ERR" == *num_ctx* ]]; then
+      warn "research stream" "host crashed on cloud engine (num_ctx) — expected on 1.0.x; chat still works, use a local engine for research"
+    else
+      warn "research stream" "${RESEARCH_ERR:0:110}"
+    fi
   else
-    warn "research stream" "200 but no frames — check the search tool on the host"
+    warn "research stream" "200 but no synthesis chunks — check the search tool on the host"
   fi
 elif [[ "$CODE" == "503" ]]; then
   warn "research stream" "OpenJarvis not linked on this Honey server"

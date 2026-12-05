@@ -319,6 +319,7 @@ jarvis digest                # read it in the terminal
 | Digest text but no audio | host TTS not configured (`kokoro`, OpenAI speech, …); `/api/digest/audio` answers `500 text/plain`, or logs `RuntimeError: File at path . is not a file` | expected on a fresh host — Honey speaks the text with the device voice |
 | Mic blocked / wake word dead | page served over plain HTTP on a non-localhost host | HTTPS or `http://localhost`; LAN IPs need the native shell |
 | Phone can't reach `http://192.168.x.x:3000` | different network, or cleartext blocked | same Wi-Fi + APK (allows cleartext) + `HONEY_CORS_ORIGINS` |
+| Research dies instantly with `num_ctx` / *unexpected keyword argument* | OpenJarvis 1.0.x's research agent passes an Ollama-only parameter to cloud engines | research needs a local engine (Ollama/vLLM); chat is unaffected. Honey explains this instead of showing the raw `TypeError` |
 | `429` from `/api/chat` | rate limit (40/min/IP) | raise `HONEY_CHAT_PER_MINUTE` |
 | First request on Render takes 30 s | free tier cold start | warm it with a cron ping, or use a paid instance |
 | `Preset 'chat-simple' not found` | PyPI wheel lacks `configs/` | `./scripts/apply-preset.sh chat-simple`, or `OPENJARVIS_CONFIG=deploy/openjarvis/presets/chat-simple.toml jarvis serve` |

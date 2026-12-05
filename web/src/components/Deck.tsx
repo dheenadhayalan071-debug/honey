@@ -179,6 +179,13 @@ export function Deck({ open, onClose, settings, config, onResearch, onBriefing, 
                   </button>
                 </div>
                 {!linked && <p className="hint" style={{ margin: 0 }}>Research needs an OpenJarvis endpoint.</p>}
+                {linked && info.data?.engine === 'cloud' && (
+                  <p className="hint" style={{ margin: 0 }}>
+                    Heads-up: on OpenJarvis 1.0.x the research agent passes an Ollama-only option
+                    (<code>num_ctx</code>) to cloud engines and fails before synthesis. Local engine =
+                    research works; cloud engine = plain chat still fine.
+                  </p>
+                )}
               </section>
 
               <section className="section">

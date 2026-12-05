@@ -158,6 +158,11 @@ the deck.
 Clarifying questions are disabled for the web session upstream, so research never blocks waiting
 for terminal input — which is exactly what a phone needs.
 
+One 1.0.x caveat from a live run: with a **cloud** engine the research agent raises
+`TypeError: Completions.create() got an unexpected keyword argument 'num_ctx'` before synthesis,
+because it sends an Ollama-only parameter. Local engines are fine. Honey turns that frame into a
+plain-English explanation rather than surfacing the traceback, and plain chat keeps working.
+
 ---
 
 ## 6. Channels, telemetry, savings
