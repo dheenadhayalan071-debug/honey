@@ -833,12 +833,12 @@ export default function App() {
             <i className="dot" />
             {brainShort.length > 10 ? `${brainShort.slice(0, 10)}…` : brainShort}
           </button>
-          <button type="button" className="icon-btn" onClick={() => setDeckOpen(true)} aria-label="Command deck">
+          <button type="button" className="icon-btn head-deck" onClick={() => setDeckOpen(true)} aria-label="Command deck">
             <GridIcon size={19} />
           </button>
           <button
             type="button"
-            className="icon-btn"
+            className="icon-btn head-briefing"
             onClick={() => void runDigest({ force: false })}
             aria-label="Morning briefing"
             title="Morning briefing"

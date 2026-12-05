@@ -2029,3 +2029,14 @@ code {
   background: rgba(63, 230, 255, 0.1);
   color: var(--cyan-bright);
 }
+
+@media (max-width: 360px) {
+  .head-right .icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+  /* the deck keeps the briefing one tap away, so the ☀ can go first */
+  .head-right .head-briefing {
+    display: none;
+  }
+}
