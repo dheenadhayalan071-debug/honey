@@ -69,6 +69,47 @@ export async function createApp({ dev = false, serverless = false } = {}) {
     return res.status(401).json({ error: 'Locked. Add your access token in Honey settings.' });
   });
 
+  /**
+   * Two cheap guards so an open deployment is not a free tap on somebody's API
+   * key. Neither needs configuration:
+   *  · a browser POST that comes from another site is refused (the PWA sends
+   *    the same Origin it is served from; curl sends none and is allowed);
+   *  · a per-IP budget stops a loop from spending the key.
+   */
+  const BUDGET = { windowMs: 60_000, max: 40 };
+  const hits = new Map();
+  const sameOrigin = (req) => {
+    const origin = req.get('origin');
+    if (!origin) return true; // native app, curl, same-origin GET without header
+    try {
+      return new URL(origin).host === req.get('host');
+    } catch {
+      return false;
+    }
+  };
+
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' || req.path === '/health') return next();
+    if (!sameOrigin(req)) {
+      return res.status(403).json({ error: 'Cross-origin calls are not allowed. Add HONEY_CORS_ORIGINS to permit them.' });
+    }
+    if (config.accessToken) return next(); // authenticated below/above; no budget needed
+    const key = req.ip || req.socket?.remoteAddress || 'unknown';
+    const now = Date.now();
+    const record = hits.get(key);
+    if (!record || now - record.start > BUDGET.windowMs) {
+      hits.set(key, { start: now, count: 1 });
+      if (hits.size > 5000) hits.clear();
+      return next();
+    }
+    record.count += 1;
+    if (record.count > BUDGET.max) {
+      res.set('Retry-After', String(Math.ceil((record.start + BUDGET.windowMs - now) / 1000)));
+      return res.status(429).json({ error: 'Too many requests. Slow down.' });
+    }
+    return next();
+  });
+
   app.use('/api/chat', chatRouter);
   app.use('/api/system', systemRouter);
   app.use('/api/jarvis', jarvisRouter);

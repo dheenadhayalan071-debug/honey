@@ -29,6 +29,8 @@ export interface VoiceHandlers {
   onUtterance?: (text: string) => void;
   onError?: (code: string) => void;
   onListeningChange?: (listening: boolean) => void;
+  /** The recogniser opened (true) or lost (false) the microphone. */
+  onEngine?: (alive: boolean) => void;
 }
 
 type Mode = 'off' | 'wake' | 'dictate';
@@ -49,16 +51,19 @@ export class VoiceLink {
   private manualStop = false;
   private starting = false;
   private lastWakeAt = 0;
-  /* ---- end-of-speech detection: words + actual microphone energy ---- */
+  /* ---- end-of-speech detection ---- */
   private liveText = '';
   private liveSince = 0;
   private lastResultAt = 0;
   private endpointTimer: number | null = null;
-  private micCtx: any = null;
-  private micStream: MediaStream | null = null;
-  private micTimer: number | null = null;
-  private noiseFloor = 0.006;
-  private lastLoudAt = 0;
+  /** True once the engine said "sound stopped" since the last submission. */
+  private sawSpeechEnd = false;
+  private speechEndAt = 0;
+  /** Whether the recogniser currently has the microphone open. */
+  private alive = false;
+  private watchdogTimer: number | null = null;
+  private startAttemptAt = 0;
+  private lastStartFailure = 0;
   /** Finals already folded into the sentence being built (Chrome finalises early). */
   private finals = '';
 
@@ -76,6 +81,11 @@ export class VoiceLink {
 
   get activeMode() {
     return this.mode;
+  }
+
+  /** True while the recogniser actually holds the microphone. */
+  get micLive() {
+    return this.alive;
   }
 
   setKeyword(word: string) {
@@ -108,11 +118,41 @@ export class VoiceLink {
       this.handleTranscript(finalText, interim);
     };
 
+    rec.onstart = () => {
+      this.alive = true;
+      this.starting = false;
+      this.handlers.onEngine?.(true);
+    };
+
+    rec.onaudiostart = () => {
+      this.alive = true;
+    };
+
+    // The engine's own end-of-speech signal. This is the honest version of the
+    // silence timer: no second microphone stream, just what Chrome already knows.
+    rec.onspeechend = () => {
+      if (this.mode === 'off' || !this.liveText.trim()) return;
+      this.sawSpeechEnd = true;
+      this.speechEndAt = Date.now();
+      this.startEndpoint();
+    };
+
+    rec.onsoundend = () => {
+      if (this.mode === 'off' || !this.liveText.trim()) return;
+      this.sawSpeechEnd = true;
+      if (!this.speechEndAt) this.speechEndAt = Date.now();
+      this.startEndpoint();
+    };
+
     rec.onerror = (event: any) => {
-      if (event.error === 'no-speech' || event.error === 'aborted') return;
-      // The energy gate can lose the microphone on some Androids; recognition
-      // matters more than the gate, so drop the gate and keep listening.
-      if (event.error === 'audio-capture') this.stopMonitor();
+      if (event.error === 'aborted') return;
+      // 'no-speech' is normal when nothing is being said; only report it if we
+      // are actively waiting for one dictation and it keeps happening.
+      if (event.error === 'no-speech') {
+        this.alive = false;
+        return;
+      }
+      this.alive = false;
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         this.handlers.onError?.(event.error);
         this.hardStop();
@@ -123,6 +163,8 @@ export class VoiceLink {
 
     rec.onend = () => {
       this.starting = false;
+      this.alive = false;
+      this.handlers.onEngine?.(false);
       if (this.mode === 'off' || this.manualStop) return;
       if (this.restartTimer) window.clearTimeout(this.restartTimer);
       this.restartTimer = window.setTimeout(() => {
@@ -142,72 +184,39 @@ export class VoiceLink {
   /**
    * End of speech, not end of a timer.
    *
-   * Chrome finalises results whenever it feels like it — the previous build sent
-   * the first fragment ("wh") and then kept listening, so a sentence arrived as
-   * two messages. So we accumulate finals into one sentence and only submit when
-   * the microphone has actually gone quiet: no new words for half a second AND
-   * no sound above the room's noise floor for two thirds of a second.
+   * Chrome finalises results whenever it feels like it, so sending on the first
+   * final cut people off ("wh" then "o are you"), and a blind timer cut them off
+   * mid-breath. The recogniser also tells us when sound actually stopped
+   * (onspeechend) and whether the microphone is live (onstart) — so we use the
+   * engine's own signals instead of opening a *second* microphone stream. That
+   * second stream was a mistake: on Android it fought the recogniser for the
+   * microphone and capture came back empty.
    */
-  private startMonitor() {
-    if (this.micTimer != null || typeof navigator === 'undefined') return;
-    const md = navigator.mediaDevices;
-    if (!md?.getUserMedia) return;
-    void (async () => {
-      try {
-        const stream = await md.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-        if (this.mode === 'off') {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
+  /**
+   * Keep the microphone open. Android's recogniser dies quietly — sometimes
+   * without firing onend — so restart it whenever it is meant to be listening
+   * but the engine says it is not.
+   */
+  private startWatchdog() {
+    if (this.watchdogTimer != null) return;
+    this.watchdogTimer = window.setInterval(() => {
+      if (this.mode == 'off') return;
+      // A start() that never opens the mic is a failure, not a success.
+      if (this.starting && !this.alive && Date.now() - this.startAttemptAt > 5000) {
+        this.starting = false;
+        if (Date.now() - this.lastStartFailure > 20_000) {
+          this.lastStartFailure = Date.now();
+          this.handlers.onError?.('start-failed');
         }
-        const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
-        if (!Ctx) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        const ctx = new Ctx();
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 1024;
-        source.connect(analyser);
-        const frame = new Float32Array(analyser.fftSize);
-        this.micCtx = ctx;
-        this.micStream = stream;
-        this.micTimer = window.setInterval(() => {
-          analyser.getFloatTimeDomainData(frame);
-          let sum = 0;
-          for (let i = 0; i < frame.length; i += 1) sum += frame[i] * frame[i];
-          const rms = Math.sqrt(sum / frame.length);
-          const now = Date.now();
-          if (rms > Math.max(0.01, this.noiseFloor * 2.6)) {
-            this.lastLoudAt = now;
-          } else if (rms < this.noiseFloor * 1.6) {
-            // Track the room: phones in a pocket are not the same as a quiet desk.
-            this.noiseFloor = this.noiseFloor * 0.97 + rms * 0.03;
-          }
-        }, 100);
-      } catch {
-        /* no energy gate available — transcript stability alone will do */
       }
-    })();
+      if (this.alive || this.starting) return;
+      this.ensureStarted();
+    }, 3000);
   }
 
-  private stopMonitor() {
-    if (this.micTimer != null) window.clearInterval(this.micTimer);
-    this.micTimer = null;
-    try {
-      this.micStream?.getTracks().forEach((track) => track.stop());
-    } catch {
-      /* noop */
-    }
-    this.micStream = null;
-    try {
-      void this.micCtx?.close?.();
-    } catch {
-      /* noop */
-    }
-    this.micCtx = null;
-    this.lastLoudAt = 0;
-    this.noiseFloor = 0.006;
+  private stopWatchdog() {
+    if (this.watchdogTimer != null) window.clearInterval(this.watchdogTimer);
+    this.watchdogTimer = null;
   }
 
   private startEndpoint() {
@@ -231,11 +240,14 @@ export class VoiceLink {
   private checkEndpoint() {
     if (!this.liveText.trim()) return;
     const now = Date.now();
-    const gated = this.micTimer != null && this.lastLoudAt > 0;
+    // Silence is measured from the last thing we heard, and only counts once the
+    // engine has said that sound stopped — otherwise waiting for a final result
+    // looks identical to a person thinking.
+    const stable = now - this.lastResultAt;
     const done = shouldCommit({
-      stable: now - this.lastResultAt,
-      quiet: this.lastLoudAt ? now - this.lastLoudAt : Number.POSITIVE_INFINITY,
-      gated,
+      stable,
+      quiet: this.sawSpeechEnd ? stable : 0,
+      gated: this.sawSpeechEnd,
       waited: now - this.liveSince,
     });
     if (done) this.commitLive();
@@ -253,6 +265,8 @@ export class VoiceLink {
     const text = this.liveText.trim();
     this.liveText = '';
     this.finals = '';
+    this.sawSpeechEnd = false;
+    this.speechEndAt = 0;
     if (!text) return;
 
     if (this.mode === 'dictate') {
@@ -318,14 +332,24 @@ export class VoiceLink {
 
   private ensureStarted() {
     if (!this.rec) this.rec = this.build();
-    this.startMonitor();
+    this.startWatchdog();
     if (!this.rec || this.starting) return;
     try {
       this.lastEmitted = '';
       this.rec.start();
       this.starting = true;
-    } catch {
-      /* InvalidStateError means it is already running */
+      this.startAttemptAt = Date.now();
+    } catch (error: any) {
+      const name = String(error?.name || error?.error || error || '');
+      if (/invalidstate/i.test(name)) {
+        // Already running — treat it as alive rather than dead.
+        this.starting = true;
+        this.startAttemptAt = Date.now();
+        return;
+      }
+      this.starting = false;
+      this.lastStartFailure = Date.now();
+      this.handlers.onError?.(/not.?allowed/i.test(name) ? 'not-allowed' : 'start-failed');
     }
   }
 
@@ -336,6 +360,7 @@ export class VoiceLink {
     this.mode = 'wake';
     this.finals = '';
     this.liveText = '';
+    this.sawSpeechEnd = false;
     this.awaitingCommandUntil = 0;
     this.ensureStarted();
     this.handlers.onListeningChange?.(true);
@@ -349,6 +374,7 @@ export class VoiceLink {
     this.lastEmitted = '';
     this.finals = '';
     this.liveText = '';
+    this.sawSpeechEnd = false;
     this.ensureStarted();
     this.handlers.onListeningChange?.(true);
     if (this.dictationTimer) window.clearTimeout(this.dictationTimer);
@@ -360,7 +386,7 @@ export class VoiceLink {
     if (this.dictationTimer) window.clearTimeout(this.dictationTimer);
     this.dictationTimer = null;
     this.stopEndpoint();
-    this.stopMonitor();
+    this.stopWatchdog();
     this.liveText = '';
     this.finals = '';
     this.mode = 'off';
@@ -380,7 +406,7 @@ export class VoiceLink {
     this.manualStop = true;
     if (this.restartTimer) window.clearTimeout(this.restartTimer);
     this.stopEndpoint();
-    this.stopMonitor();
+    this.stopWatchdog();
     this.liveText = '';
     this.finals = '';
     try {
@@ -401,7 +427,7 @@ export class VoiceLink {
     this.mode = 'off';
     this.manualStop = true;
     this.stopEndpoint();
-    this.stopMonitor();
+    this.stopWatchdog();
     if (this.restartTimer) window.clearTimeout(this.restartTimer);
     this.handlers.onListeningChange?.(false);
   }

@@ -275,3 +275,27 @@ test('deep research streams SSE frames through the proxy', async () => {
     upstream.close();
   }
 });
+
+test('a cross-origin browser call is refused', async () => {
+  await withServer(async (url) => {
+    const response = await fetch(`${url}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'hello' }] }),
+    });
+    assert.equal(response.status, 403);
+    const body = await response.json();
+    assert.match(body.error, /Cross-origin/);
+  });
+});
+
+test('same-origin calls still work', async () => {
+  await withServer(async (url) => {
+    const response = await fetch(`${url}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: url },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'hello' }] }),
+    });
+    assert.equal(response.status, 200);
+  });
+});

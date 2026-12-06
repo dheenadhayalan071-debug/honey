@@ -15,7 +15,9 @@ export const defaultSettings: Settings = {
   brain: { provider: '', apiKey: '', baseUrl: '', model: '' },
   accessToken: '',
   address: 'sir',
-  wakeEnabled: false,
+  // Armed by default: the microphone opens on the first touch anywhere, so
+  // saying "honey" works without hunting for the right button.
+  wakeEnabled: true,
   ttsEnabled: true,
   conversation: true,
   voiceURI: '',

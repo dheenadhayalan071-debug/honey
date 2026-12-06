@@ -12,6 +12,8 @@ interface SettingsPanelProps {
   config: ServerConfig | null;
   voices: SpeechSynthesisVoice[];
   speechReady: boolean;
+  micLive: boolean;
+  lastVoiceError: string;
   onTestVoice: () => void;
   onClearConversation: () => void;
   onForgetNotes: () => void;
@@ -39,6 +41,8 @@ export function SettingsPanel({
   config,
   voices,
   speechReady,
+  micLive,
+  lastVoiceError,
   onTestVoice,
   onClearConversation,
   onForgetNotes,
@@ -48,6 +52,27 @@ export function SettingsPanel({
   const [test, setTest] = useState<TestState>({ state: 'idle' });
   const [diagnosis, setDiagnosis] = useState<BrainDiagnosis | null>(null);
   const [diagnosing, setDiagnosing] = useState(false);
+  const [micPermission, setMicPermission] = useState('');
+
+  // Browsers expose the mic permission state without prompting, which is the
+  // one fact that separates "the app is broken" from "the browser said no".
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    const permissions = (navigator as any).permissions;
+    if (!permissions?.query) return;
+    permissions
+      .query({ name: 'microphone' as any })
+      .then((status: any) => {
+        if (cancelled) return;
+        setMicPermission(status.state);
+        status.onchange = () => setMicPermission(status.state);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
   const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
@@ -301,6 +326,22 @@ export function SettingsPanel({
           {/* ------------------------------------------------------- voice */}
           <section className="section">
             <div className="section-title">Voice</div>
+            <div className="status-line" aria-live="polite">
+              <span className={speechReady ? 'ok' : 'bad'}>
+                {speechReady ? '● Speech engine present' : '● No speech engine in this browser'}
+              </span>
+              {' · '}
+              <span className={micLive ? 'ok' : ''}>{micLive ? 'microphone open' : 'microphone closed'}</span>
+              {' · '}
+              <span className={micPermission === 'denied' ? 'bad' : ''}>
+                permission {micPermission || 'unknown'}
+              </span>
+              {lastVoiceError ? <span className="bad"> · last error: {lastVoiceError}</span> : null}
+            </div>
+            <div className="status-line">
+              Wake needs one touch after a reload — the browser refuses to open the mic before that. After the
+              first tap, saying “{config?.wakeWord || 'honey'}” is enough.
+            </div>
             <div className="row">
               <div className="row-label">
                 Wake word

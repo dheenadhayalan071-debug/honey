@@ -26,6 +26,8 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>(loadLog);
   const [hud, setHud] = useState<HudState>('idle');
   const [interim, setInterim] = useState('');
+  const [micLive, setMicLive] = useState(false);
+  const [lastVoiceError, setLastVoiceError] = useState('');
   const [busy, setBusy] = useState(false);
   const [config, setConfig] = useState<ServerConfig | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -200,16 +202,41 @@ export default function App() {
         sendRef.current(text);
       },
       onError: (code) => {
+        setLastVoiceError(code);
         if (code === 'not-allowed' || code === 'service-not-allowed') {
-          addToast('Microphone blocked — allow mic access in your browser');
-          setSettings((prev) => ({ ...prev, wakeEnabled: false }));
+          // Before the page has been touched the browser refuses the mic by
+          // design. That is not a permission problem, so say nothing and let the
+          // first-touch armer try again.
+          if (!(navigator as any).userActivation?.hasBeenActive) return;
+          addToast('Microphone blocked — tap the padlock in the address bar → Microphone → Allow, then tap wake');
+        } else if (code === 'network') {
+          addToast('Speech service unreachable — Chrome sends audio to Google; check the connection');
+        } else if (code === 'audio-capture') {
+          addToast('The microphone is held by another app — close it and tap wake');
+        } else if (code === 'start-failed') {
+          addToast('The mic did not open — tap once anywhere on the page');
         } else if (code !== 'no-speech' && code !== 'aborted') {
-          addToast(`Voice link: ${code}`);
+          addToast(`Voice: ${code}`);
         }
       },
+      onEngine: (alive) => setMicLive(alive),
       onListeningChange: (listening) => {
-        if (listening) setHud('listening');
-        else setHud((current) => (current === 'listening' ? 'idle' : current));
+        if (listening) {
+          setHud('listening');
+          return;
+        }
+        setHud((current) => (current === 'listening' ? 'idle' : current));
+        // A dictation window that ends without a command (or after one) must
+        // leave the wake word armed again. Otherwise the mic stays shut and
+        // "honey" is dead until the reactor is tapped — which is exactly the
+        // behaviour that made this feel broken.
+        window.setTimeout(() => {
+          const link = voiceRef.current;
+          if (!link?.supported || link.listening) return;
+          if (!settingsRef.current.wakeEnabled || settingsOpenRef.current) return;
+          if (busyRef.current || speakerRef.current?.speaking) return;
+          link.startWake(configRef.current?.wakeWord || 'honey');
+        }, 600);
       },
     });
     voiceRef.current = link;
@@ -224,12 +251,34 @@ export default function App() {
     if (!link?.supported) return;
     if (settings.wakeEnabled && !settingsOpen && !deckOpen) {
       link.startWake(wakeWord);
-      addToast(`Listening for “${wakeWord}” while this screen is open`);
     } else if (!settings.wakeEnabled) {
       link.stopDictation();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.wakeEnabled]);
+
+  /**
+   * Browsers will not open the microphone until the page has been touched, and
+   * that is the only reason the mic had to be tapped by hand. So: the first
+   * touch anywhere — a scroll, a tile, the composer — arms the wake word. No
+   * hunt for the right button, no "hold the mic and say honey".
+   */
+  useEffect(() => {
+    const arm = () => {
+      const link = voiceRef.current;
+      const s = settingsRef.current;
+      if (!link?.supported || !s.wakeEnabled) return;
+      if (settingsOpenRef.current || link.listening) return;
+      link.startWake(configRef.current?.wakeWord || 'honey');
+    };
+    const events = ['pointerdown', 'keydown', 'touchstart'] as const;
+    events.forEach((name) => window.addEventListener(name, arm, { capture: true, passive: true }));
+    document.addEventListener('visibilitychange', arm);
+    return () => {
+      events.forEach((name) => window.removeEventListener(name, arm, { capture: true }));
+      document.removeEventListener('visibilitychange', arm);
+    };
+  }, []);
 
   useEffect(() => {
     /* Browsers stop the microphone when the screen sleeps, so while wake is
@@ -597,7 +646,19 @@ export default function App() {
       opts: { viaVoice?: boolean; skipIntents?: boolean; display?: string } = {},
     ) => {
       const text = raw.trim();
-      if (!text || busyRef.current) return;
+      if (!text) return;
+      if (busyRef.current) {
+        // Talking over Honey interrupts it, the way a person would.
+        abortRef.current?.abort();
+        abortRef.current = null;
+        speakerRef.current?.cancel();
+        setBusy(false);
+        // Drop the half-written answer; the new turn replaces it.
+        setMessages((prev) =>
+          prev.filter((message) => !(message.role === 'assistant' && message.pending && !message.text)),
+        );
+        addToast('Interrupted');
+      }
       const display = opts.display ?? text;
       // Remember how this turn started: spoken turns hand the mic back when the
       // reply ends, typed ones do not.
@@ -1001,13 +1062,17 @@ export default function App() {
               return;
             }
             setSettings((prev) => ({ ...prev, wakeEnabled: !prev.wakeEnabled }));
-            if (!wakeOn) addToast(`Arming the mic — say “${wakeWord}”`);
+            if (!wakeOn) {
+              // The tap itself is the gesture the browser needs; arm inside it.
+              voiceRef.current?.startWake(wakeWord);
+              addToast(`Mic open — just say “${wakeWord}”`);
+            }
           }}
           aria-pressed={wakeOn}
           aria-label={wakeOn ? 'Wake word armed — tap to disarm' : 'Arm the wake word'}
         >
           <i className="dot" />
-          {wakeOn ? 'wake armed' : 'wake off · tap to arm'}
+          {wakeOn ? (micLive ? 'wake armed' : 'wake waiting · tap') : 'wake off · tap to arm'}
         </button>
       </div>
 
@@ -1111,6 +1176,8 @@ export default function App() {
         config={config}
         voices={voices}
         speechReady={voiceReady}
+        micLive={micLive}
+        lastVoiceError={lastVoiceError}
         onTestVoice={() => {
           unlockAudio();
           speakerRef.current?.prime();
