@@ -821,12 +821,19 @@ export default function App() {
         } else if (error?.name === 'AbortError') {
           patch({ pending: false, text: accumulated || '(interrupted)' });
         } else {
+          const reason = error?.message || 'Link failure. Is Honey Core running?';
+          // A locked server is not a failure to shrug at: open the one screen
+          // that fixes it.
+          if (/locked|access token/i.test(reason)) {
+            setSettingsOpen(true);
+            addToast('This server wants a token — paste it under Access token');
+          }
           setMessages((prev) => [
             ...prev.filter((m) => m.id !== assistantId),
             {
               id: uid('s'),
               role: 'system',
-              text: error?.message || 'Link failure. Is Honey Core running?',
+              text: reason,
               at: Date.now(),
               error: true,
             },

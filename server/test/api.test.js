@@ -299,3 +299,34 @@ test('same-origin calls still work', async () => {
     assert.equal(response.status, 200);
   });
 });
+
+test('a locked server still advertises that it needs a token', async () => {
+  const { config } = await import('../config.js');
+  const previous = config.accessToken;
+  config.accessToken = 'test-token';
+  try {
+    await withServer(async (url) => {
+      const configBody = await (await fetch(`${url}/api/system/config`)).json();
+      assert.equal(configBody.requiresToken, true);
+
+      const locked = await fetch(`${url}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'hello' }] }),
+      });
+      assert.equal(locked.status, 401);
+
+      const allowed = await fetch(`${url}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Honey-Token': 'test-token' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'hello' }] }),
+      });
+      assert.equal(allowed.status, 200);
+
+      const health = await (await fetch(`${url}/api/health`)).json();
+      assert.equal(health.ok, true);
+    });
+  } finally {
+    config.accessToken = previous;
+  }
+});

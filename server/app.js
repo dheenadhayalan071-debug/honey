@@ -63,7 +63,9 @@ export async function createApp({ dev = false, serverless = false } = {}) {
   // Optional shared secret so a cloud deployment isn't wide open.
   app.use('/api', (req, res, next) => {
     if (!config.accessToken) return next();
-    if (req.path === '/health' || req.path === '/config') return next();
+    // The client has to be able to ask "does this server want a token?" before
+    // it has one, otherwise the app boots blind on a fresh device.
+    if (req.path === '/health' || req.path === '/config' || req.path === '/system/config') return next();
     const presented = req.get('x-honey-token') || (typeof req.query.token === 'string' ? req.query.token : '');
     if (presented && presented === config.accessToken) return next();
     return res.status(401).json({ error: 'Locked. Add your access token in Honey settings.' });
