@@ -163,6 +163,27 @@ chatRouter.post('/', async (req, res) => {
     at: new Date().toISOString(),
   });
 
+  // A real model can take a while to produce its first token (big model, cold
+  // upstream, or a provider queue). Two things keep that from looking like a
+  // hang: an SSE comment every 8 s so no proxy sits on the connection, and a
+  // status frame the phone can render as "still working".
+  const beat = setInterval(() => {
+    if (isClosed()) return;
+    try {
+      res.write(': keepalive\n\n');
+    } catch {
+      /* connection already gone */
+    }
+  }, 8000);
+  const slowHint = setTimeout(() => {
+    if (isClosed() || text) return;
+    send({ type: 'status', phase: 'waiting', seconds: 12 });
+  }, 12_000);
+  const stopBeats = () => {
+    clearInterval(beat);
+    clearTimeout(slowHint);
+  };
+
   let text = '';
   let usedBrain = brain;
 
@@ -189,6 +210,7 @@ chatRouter.post('/', async (req, res) => {
         messages: withSystem(messages, context),
         signal: controller.signal,
         onDelta: (chunk) => {
+          if (!text) stopBeats();
           text += chunk;
           send({ type: 'delta', text: chunk });
         },
@@ -212,6 +234,7 @@ chatRouter.post('/', async (req, res) => {
     for (const action of reply.actions || []) sendAction(action);
     await streamDemo(text, send, isClosed);
   } finally {
+    stopBeats();
     clearTimeout(timeout);
   }
 

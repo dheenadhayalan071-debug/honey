@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ProviderSpec, ServerConfig, Settings } from '../lib/types';
 import { testBrain } from '../lib/api';
-import { CloseIcon, DownloadIcon, SpeakerIcon } from './Icons';
+import { BackIcon, CloseIcon, DownloadIcon, SpeakerIcon } from './Icons';
 
 interface SettingsPanelProps {
   open: boolean;
@@ -29,7 +29,7 @@ const FALLBACK_PROVIDERS: ProviderSpec[] = [
   { id: 'anthropic', label: 'Anthropic', hint: 'Claude' },
 ];
 
-type TestState = { state: 'idle' | 'testing' | 'ok' | 'fail'; detail?: string };
+type TestState = { state: 'idle' | 'testing' | 'ok' | 'fail'; detail?: string; model?: string };
 
 export function SettingsPanel({
   open,
@@ -59,7 +59,7 @@ export function SettingsPanel({
 
   useEffect(() => {
     setTest({ state: 'idle' });
-  }, [settings.brain.provider, settings.brain.baseUrl, settings.brain.apiKey, settings.brain.model]);
+  }, [settings.brain.provider, settings.brain.baseUrl, settings.brain.apiKey]);
 
   if (!open) return null;
 
@@ -99,10 +99,20 @@ export function SettingsPanel({
   const runTest = async () => {
     setTest({ state: 'testing' });
     const result = await testBrain(settings.brain, settings.accessToken);
-    setTest({
-      state: result.ok ? 'ok' : 'fail',
-      detail: result.ok ? `${result.model || settings.brain.model || 'default model'} · ${result.latencyMs ?? 0}ms` : result.detail,
-    });
+    if (result.ok) {
+      // Pin the model the router actually answered on. Until now a blank model
+      // meant "detect on every request"; this makes the link concrete and stops
+      // Settings claiming a provider without naming the model behind it.
+      const resolved = result.model || settings.brain.model;
+      if (result.model && result.model !== settings.brain.model) setBrain({ model: result.model });
+      setTest({
+        state: 'ok',
+        detail: `${resolved || 'default model'} · ${result.latencyMs ?? 0}ms`,
+        model: resolved,
+      });
+      return;
+    }
+    setTest({ state: 'fail', detail: result.detail });
   };
 
   return createPortal(
@@ -113,6 +123,10 @@ export function SettingsPanel({
           <i />
         </div>
         <div className="sheet-head">
+          <button type="button" className="sheet-back" onClick={onClose} aria-label="Back to Honey">
+            <BackIcon />
+            <span>Home</span>
+          </button>
           <h2>Systems panel</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close settings">
             <CloseIcon />
@@ -127,6 +141,13 @@ export function SettingsPanel({
               Honey ships with an offline core. Point it at OpenJarvis for the real thing, or drop in a provider
               key. Keys stay on this phone and are relayed per request — never stored on the server.
             </p>
+            {config?.serverBrain.available && (
+              <div className="status-line ok">
+                ◆ Server brain — {config.serverBrain.provider}
+                {config.serverBrain.model ? ` · ${config.serverBrain.model}` : ' · model auto'}
+                {config.serverBrain.keySource ? ` · key from ${config.serverBrain.keySource}` : ''}
+              </div>
+            )}
             <div className="provider-grid">
               {providers.map((provider) => (
                 <button
@@ -176,6 +197,18 @@ export function SettingsPanel({
                     value={settings.brain.apiKey}
                     onChange={(event) => setBrain({ apiKey: event.target.value.trim() })}
                   />
+                  {settings.brain.provider === 'openrouter' && (
+                    <span className="hint">
+                      Starts with <code>sk-or-</code> — mint one at openrouter.ai/keys. Leave Model blank and
+                      Honey ranks the catalogue, answers on the strongest chat model, then pins it here.
+                    </span>
+                  )}
+                  {settings.brain.provider === 'openai' && (
+                    <span className="hint">
+                      Starts with <code>sk-</code>. Set <code>OPENROUTER_API_KEY</code> on the server if you would
+                      rather keep the key off this device.
+                    </span>
+                  )}
                 </div>
                 <div className="field">
                   <label htmlFor="brain-model">Model</label>
@@ -196,7 +229,12 @@ export function SettingsPanel({
                     {test.state === 'testing' ? 'Linking…' : 'Test link'}
                   </button>
                 </div>
-                {test.state === 'ok' && <div className="status-line ok">● Linked — {test.detail}</div>}
+                {test.state === 'ok' && (
+                  <div className="status-line ok">
+                    ● Linked — {test.detail}
+                    {test.model && test.model === settings.brain.model ? ' · pinned' : ''}
+                  </div>
+                )}
                 {test.state === 'fail' && <div className="status-line bad">● {test.detail || 'No answer from that endpoint.'}</div>}
               </>
             )}

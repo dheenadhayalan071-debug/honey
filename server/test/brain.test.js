@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { demoReply } from '../brain/demo.js';
-import { pickBestModel, resolveBrain, scoreModel, streamChat } from '../brain/providers.js';
+import { execFileSync } from 'node:child_process';
+import { attributionHeaders, pickBestModel, resolveBrain, scoreModel, streamChat, testBrain } from '../brain/providers.js';
 
 const ctx = {
   address: 'sir',
@@ -199,4 +200,111 @@ test('auto model selection ignores non-chat models and degrades safely', () => {
   assert.equal(scoreModel('text-embedding-3-small'), -Infinity);
   // unknown-but-plausible names still rank above nothing
   assert.ok(scoreModel('acme-7b-chat') > 0);
+});
+
+test('an OpenRouter catalogue ranks on a voice budget, not on the invoice', () => {
+  const catalogue = [
+    'openai/text-embedding-3-large',
+    'openai/gpt-4o-audio-preview',
+    'openai/gpt-5-image',
+    'anthropic/claude-opus-4.5',
+    'anthropic/claude-sonnet-4.5',
+    'google/gemini-3-pro-preview',
+    'x-ai/grok-4',
+    'meta-llama/llama-3.3-70b-instruct',
+  ].map((id) => ({ id }));
+  const picked = pickBestModel(catalogue);
+  assert.equal(picked, 'anthropic/claude-sonnet-4.5');
+  assert.equal(scoreModel('openai/gpt-5-image'), -Infinity);
+  assert.equal(scoreModel('openai/gpt-4o-audio-preview'), -Infinity);
+  // premium and preview tiers stay selectable, they just lose the auto race
+  assert.ok(scoreModel('anthropic/claude-opus-4.5') < scoreModel('anthropic/claude-sonnet-4.5'));
+  assert.ok(scoreModel('google/gemini-3-pro-preview') <= scoreModel('google/gemini-2.5-pro'));
+  // the free variant of one model never shadows the steady paid entry
+  assert.ok(scoreModel('anthropic/claude-3.5-sonnet:free') < scoreModel('anthropic/claude-3.5-sonnet'));
+});
+
+test('OpenRouter requests identify Honey on every path, and link names the model', async () => {
+  const seen = [];
+  const catalogue = ['anthropic/claude-opus-4.5', 'anthropic/claude-sonnet-4.5'];
+  const { server, url } = await upstream((req, res) => {
+    seen.push({ path: req.url, headers: req.headers });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (req.url.endsWith('/models')) {
+      res.end(JSON.stringify({ data: catalogue.map((id) => ({ id })) }));
+      return;
+    }
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'pong' } }] }));
+  });
+  try {
+    const brain = resolveBrain({
+      brain: { provider: 'openrouter', apiKey: 'sk-or-test', baseUrl: url },
+    });
+    const result = await testBrain(brain);
+    assert.equal(result.ok, true);
+    assert.equal(result.model, 'anthropic/claude-sonnet-4.5');
+    assert.equal(result.provider, 'openrouter');
+    const chat = seen.find((entry) => entry.path.endsWith('/chat/completions'));
+    assert.equal(chat.headers['http-referer'], 'https://honey-pi-nine.vercel.app');
+    assert.equal(chat.headers['x-title'], 'Honey');
+    assert.equal(chat.headers.authorization, 'Bearer sk-or-test');
+    assert.deepEqual(attributionHeaders({ provider: 'openai' }), {});
+  } finally {
+    server.close();
+  }
+});
+
+test('a linked anthropic brain still reports the model it answered on', async () => {
+  const { server, url } = await upstream((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ content: [{ type: 'text', text: 'pong' }] }));
+  });
+  try {
+    const brain = resolveBrain({ brain: { provider: 'anthropic', apiKey: 'sk-ant-test', baseUrl: url } });
+    const result = await testBrain(brain);
+    assert.equal(result.ok, true);
+    assert.equal(result.model, brain.model || 'claude-sonnet-4-5');
+    assert.ok(result.model, 'the link names a model even when the field is blank');
+  } finally {
+    server.close();
+  }
+});
+
+test('one provider key in the environment is a complete brain', () => {
+  const root = new URL('../..', import.meta.url).pathname;
+  const read = (env) =>
+    JSON.parse(
+      execFileSync(process.execPath, ['-e', "import('./server/config.js').then(m=>console.log(JSON.stringify(m.config.brain)))"], {
+        cwd: root,
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          OPENROUTER_API_KEY: '',
+          OPENAI_API_KEY: '',
+          GROQ_API_KEY: '',
+          ANTHROPIC_API_KEY: '',
+          GEMINI_API_KEY: '',
+          GOOGLE_API_KEY: '',
+          OPENJARVIS_URL: '',
+          HONEY_PROVIDER: '',
+          HONEY_API_KEY: '',
+          HONEY_MODEL: '',
+          ...env,
+        },
+      }).toString(),
+    );
+
+  const inferred = read({ OPENROUTER_API_KEY: 'sk-or-env', OPENROUTER_MODEL: 'anthropic/claude-sonnet-4.5' });
+  assert.equal(inferred.provider, 'openrouter');
+  assert.equal(inferred.apiKey, 'sk-or-env');
+  assert.equal(inferred.model, 'anthropic/claude-sonnet-4.5');
+  assert.equal(inferred.keySource, 'OPENROUTER_API_KEY');
+
+  // an explicit HONEY_* triple always wins over whatever else is lying around
+  const explicit = read({ HONEY_PROVIDER: 'groq', HONEY_API_KEY: 'gsk_explicit', OPENROUTER_API_KEY: 'sk-or-env' });
+  assert.equal(explicit.provider, 'groq');
+  assert.equal(explicit.apiKey, 'gsk_explicit');
+  assert.equal(explicit.keySource, 'HONEY_API_KEY');
+
+  assert.equal(read({}).provider, '', 'no key means no brain');
 });

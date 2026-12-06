@@ -118,6 +118,30 @@ OpenJarvis key then never touches the browser.
 Honey auto-detects the model from `/v1/models`; override it in Settings if you
 want a specific one.
 
+### 2b. Or use OpenRouter (no Jarvis host needed)
+
+One key, every frontier model — the fastest way to give the deployment a brain:
+
+```bash
+# On the server (Vercel → Project → Settings → Environment Variables, or .env)
+OPENROUTER_API_KEY=sk-or-…        # provider is inferred — HONEY_PROVIDER is optional
+OPENROUTER_MODEL=anthropic/claude-sonnet-4.5   # optional; blank = rank the catalogue
+```
+
+Then leave the phone on **Server default**. The key stays on the server and the
+browser never sees it. Prefer keeping the key on the device? ⚙ → Brain →
+**OpenRouter** → paste `sk-or-…` → **Test link** — Honey answers on the best
+chat model it finds, then pins that model in the Model field so you can see
+exactly what is running. With no model pinned, auto-selection ranks the
+catalogue by capability and skips embeddings, moderation, audio and image
+models; it deliberately prefers Sonnet-class models over Opus/ultra/reasoning
+priced tiers — pin `HONEY_MODEL` (or the Model field) when you want the
+expensive one on purpose.
+
+`OPENAI_API_KEY`, `GROQ_API_KEY`, `ANTHROPIC_API_KEY` and `GEMINI_API_KEY`
+work the same way; the first one present wins unless `HONEY_PROVIDER` says
+otherwise. Deck → System → **Brains** shows which key each brain is running on.
+
 ---
 
 ## Morning briefing (OpenJarvis digest, played in the HUD)
@@ -276,6 +300,7 @@ Copy `.env.example` → `.env`. Everything is optional.
 | `HONEY_WAKE_WORD` | Wake phrase (default `honey`) |
 | `OPENJARVIS_URL` / `OPENJARVIS_API_KEY` / `OPENJARVIS_MODEL` | Your brain |
 | `HONEY_PROVIDER` / `HONEY_API_KEY` / `HONEY_MODEL` | Hosted provider instead of OpenJarvis |
+| `OPENROUTER_API_KEY` (+ `OPENAI_`, `GROQ_`, `ANTHROPIC_`, `GEMINI_API_KEY`) | Aliases for the trio above — the provider is inferred from whichever key is present |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Optional cross-device history |
 | `HONEY_CHAT_PER_MINUTE` | Per-IP rate limit (default 40) |
 

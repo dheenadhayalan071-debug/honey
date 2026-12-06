@@ -4,6 +4,8 @@
    except through the browser's own speech service.
    ========================================================================== */
 
+import { cleanTranscript as clean, wakeIndex } from './wake';
+
 type RecognitionCtor = new () => any;
 
 function recognitionCtor(): RecognitionCtor | null {
@@ -30,8 +32,6 @@ export interface VoiceHandlers {
 
 type Mode = 'off' | 'wake' | 'dictate';
 
-const clean = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').replace(/\s+/g, ' ').trim();
-
 /**
  * VoiceLink keeps one microphone session alive and switches between
  * "listen for the wake word" and "transcribe this one command".
@@ -47,6 +47,7 @@ export class VoiceLink {
   private lastEmitted = '';
   private manualStop = false;
   private starting = false;
+  private lastWakeAt = 0;
 
   constructor(handlers: VoiceHandlers) {
     this.handlers = handlers;
@@ -66,6 +67,10 @@ export class VoiceLink {
 
   setKeyword(word: string) {
     this.keyword = clean(word) || 'honey';
+  }
+
+  private wakeIndex(text: string): number {
+    return wakeIndex(text, this.keyword);
   }
 
   private build() {
@@ -141,19 +146,21 @@ export class VoiceLink {
     const watching = Date.now() < this.awaitingCommandUntil;
 
     // Keyword spotted in the live transcript — arm and give the user the cue
-    // immediately (this is what makes the wake word feel instant).
-    if (!watching && interimClean.includes(keyword)) {
-      this.awaitingCommandUntil = Date.now() + 9000;
+    // immediately (this is what makes the wake word feel instant). A 3 s
+    // cooldown stops one utterance from firing the cue twice.
+    if (!watching && this.wakeIndex(interimClean) >= 0 && Date.now() - this.lastWakeAt > 3000) {
+      this.lastWakeAt = Date.now();
+      this.awaitingCommandUntil = Date.now() + 12_000;
       this.handlers.onWake?.();
     }
 
     if (!finalClean) return;
 
     const armed = Date.now() < this.awaitingCommandUntil;
-    if (!armed && !finalClean.includes(keyword)) return;
+    const index = this.wakeIndex(finalClean);
+    if (!armed && index < 0) return;
 
     // Strip the wake word (and anything before it) from the command.
-    const index = finalClean.indexOf(keyword);
     const command = (index >= 0 ? finalClean.slice(index + keyword.length) : finalClean).trim();
 
     this.awaitingCommandUntil = 0;
@@ -346,18 +353,26 @@ export class Speaker {
     utterance.volume = 1;
 
     let settled = false;
+    // Android Chrome sometimes never fires `onend` (tab backgrounded, voice
+    // swapped mid-utterance). Without a guard the queue wedges and Honey goes
+    // permanently mute, which reads as "it stopped talking to me".
+    let guard: number | null = null;
     const finish = () => {
       if (settled) return;
       settled = true;
+      if (guard) window.clearTimeout(guard);
       this.current = null;
       this.next();
     };
+    guard = window.setTimeout(finish, Math.min(60_000, 4000 + text.length * 90));
 
     utterance.onend = finish;
     utterance.onerror = finish;
     this.current = utterance;
     this.onSpeakingChange?.(true);
     try {
+      // A paused synth accepts speak() and then says nothing at all.
+      window.speechSynthesis.resume?.();
       window.speechSynthesis.speak(utterance);
     } catch {
       finish();

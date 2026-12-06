@@ -314,6 +314,8 @@ jarvis digest                # read it in the terminal
 | `401 {"detail":"Missing Authorization header"}` | the host has an API key but Honey doesn't | `jarvis auth create-key`, then `OPENJARVIS_API_KEY` (or the phone's key field) |
 | `401 {"detail":"Invalid API key"}` | key revoked or from another install | re-create it, update Honey |
 | Honey returns `503 {"error":"No OpenJarvis server configured."}` | `OPENJARVIS_URL` empty on the server and no per-phone override | set it, or use ⚙ → Brain → OpenJarvis |
+| Settings says **Linked** but chat still fails / answers from the offline core | “Linked” only proves the *browser* reached the provider with that key; the phone may be on **Server default** while the deployment has no key | set `OPENROUTER_API_KEY` (or another alias) on the host, or pick the provider in ⚙ → Brain. Deck → System → **Brains** names both brains |
+| Auto-picked model 402s / is too expensive | blank model = best ranked model, which can be a premium tier | pin a model in Settings or `HONEY_MODEL=anthropic/claude-sonnet-4.5` |
 | Deck says *OpenJarvis not linked* but chat works | phone is using its own provider, server has none | expected; link the server for the deck, or ignore |
 | Digest bar: *no briefing yet* | 404 before the first generation | tap ☀ / *rebuild* |
 | Digest text but no audio | host TTS not configured (`kokoro`, OpenAI speech, …); `/api/digest/audio` answers `500 text/plain`, or logs `RuntimeError: File at path . is not a file` | expected on a fresh host — Honey speaks the text with the device voice |
@@ -337,6 +339,8 @@ jarvis digest                # read it in the terminal
 | `OPENJARVIS_MODEL` | auto | pin the model (otherwise `/v1/models` → `/v1/info`) |
 | `OPENJARVIS_AGENT` | — | sent as the `agent` hint on chat requests |
 | `HONEY_PROVIDER` | derived | force a brain: `openai`, `groq`, `openrouter`, `gemini`, `anthropic`, `ollama`, `custom` |
+| `OPENROUTER_API_KEY` / `OPENAI_API_KEY` / `GROQ_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | — | aliases for `HONEY_API_KEY`; the provider is inferred from the first key present, so one env var is a complete brain |
+| `OPENROUTER_MODEL` / `OPENAI_MODEL` / `GROQ_MODEL` / `ANTHROPIC_MODEL` / `GEMINI_MODEL` | — | aliases for `HONEY_MODEL` |
 | `HONEY_API_KEY` / `HONEY_BASE_URL` / `HONEY_MODEL` | — | used when `HONEY_PROVIDER` is a hosted provider |
 | `HONEY_ACCESS_TOKEN` | — | shared secret the phone must send (`X-Honey-Token`) |
 | `HONEY_STRICT_URLS=1` | off | reject private/loopback brain URLs (public deployments) |

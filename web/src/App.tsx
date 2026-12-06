@@ -47,7 +47,8 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
   const settingsOpenRef = useRef(false);
-  const sendRef = useRef<(text: string) => void>(() => {});
+  type SendOptions = { viaVoice?: boolean; skipIntents?: boolean; display?: string };
+  const sendRef = useRef<(text: string, opts?: SendOptions) => void>(() => {});
   const resumeWakeRef = useRef<() => void>(() => {});
   const batteryRef = useRef<number | null>(null);
   const fxTimer = useRef<number | null>(null);
@@ -71,6 +72,26 @@ export default function App() {
   useEffect(() => {
     busyRef.current = busy;
   }, [busy]);
+
+  /**
+   * Closing a sheet has to land the user back on the HUD. Two things make that
+   * true on a phone: a real history entry for the open sheet (so Android's back
+   * gesture closes it instead of leaving the app) and a single closeSheets()
+   * that every close button and gesture funnels through.
+   */
+  const closeSheetsRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    const anyOpen = settingsOpen || deckOpen;
+    if (!anyOpen) return;
+    if (!history.state?.honeySheet) history.pushState({ honeySheet: true }, '');
+    const onPop = () => {
+      setSettingsOpen(false);
+      setDeckOpen(false);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [settingsOpen, deckOpen]);
 
   useEffect(() => {
     const overlay = settingsOpen || deckOpen;
@@ -151,8 +172,9 @@ export default function App() {
     const link = new VoiceLink({
       onInterim: (text) => setInterim(text),
       onWake: () => {
-        cues.wake();
-        buzz(18);
+        // No chime here: a beep with no listening behind it is exactly what
+        // made this feel haunted. A short haptic + the HUD says "go ahead".
+        buzz(14);
         setInterim('');
         setHud('listening');
       },
@@ -189,11 +211,51 @@ export default function App() {
     if (!link?.supported) return;
     if (settings.wakeEnabled && !settingsOpen && !deckOpen) {
       link.startWake(wakeWord);
-      addToast(`Listening for “${wakeWord}”`);
+      addToast(`Listening for “${wakeWord}” while this screen is open`);
     } else if (!settings.wakeEnabled) {
       link.stopDictation();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.wakeEnabled]);
+
+  useEffect(() => {
+    /* Browsers stop the microphone when the screen sleeps, so while wake is
+       armed we hold a screen wake lock. It is the difference between "listening
+       all day" and "listening until the phone locks in 30 seconds". */
+    let sentinel: any = null;
+    let cancelled = false;
+
+    const acquire = async () => {
+      if (!settings.wakeEnabled || document.hidden) return;
+      const api = (navigator as any).wakeLock;
+      if (!api?.request || sentinel) return;
+      try {
+        sentinel = await api.request('screen');
+        if (cancelled) sentinel?.release?.();
+        sentinel.addEventListener?.('release', () => {
+          sentinel = null;
+        });
+      } catch {
+        /* not granted — the mic still works while the screen is on */
+      }
+    };
+
+    void acquire();
+    const onVis = () => {
+      if (document.hidden) {
+        sentinel?.release?.();
+        sentinel = null;
+      } else {
+        void acquire();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVis);
+      sentinel?.release?.();
+      sentinel = null;
+    };
   }, [settings.wakeEnabled]);
 
   useEffect(() => {
@@ -354,10 +416,22 @@ export default function App() {
         }
       } catch (error: any) {
         if (error?.name === 'AbortError') return;
+        const message = String(error?.message || '');
+        // OpenJarvis ships the briefing agent; without it the old code showed a
+        // dead end. Any linked brain can write a briefing, so use it.
+        if (/openjarvis/i.test(message) && s.brain.provider !== 'demo') {
+          setDigest(null);
+          addToast('OpenJarvis is not linked — writing the briefing with your brain');
+          sendRef.current(
+            "Write my morning briefing. Open with today's date and the exact current time in my timezone. Skip weather — you cannot see it, so do not invent it. Then anything in my notes that needs attention, then three short concrete things worth doing today. Plain spoken sentences, no markdown, no bullet lists, six sentences at most.",
+            { viaVoice: true, skipIntents: true, display: 'Morning briefing' },
+          );
+          return;
+        }
         setDigest({
           status: 'error',
           startedAt: Date.now(),
-          error: error?.message || 'Could not assemble the briefing.',
+          error: message || 'Could not assemble the briefing.',
         });
         cues.error();
         buzz([14, 40, 14]);
@@ -505,17 +579,21 @@ export default function App() {
   /* ----------------------------------------------------------------- send */
 
   const send = useCallback(
-    async (raw: string, opts: { viaVoice?: boolean } = {}) => {
+    async (
+      raw: string,
+      opts: { viaVoice?: boolean; skipIntents?: boolean; display?: string } = {},
+    ) => {
       const text = raw.trim();
       if (!text || busyRef.current) return;
+      const display = opts.display ?? text;
 
-      if (isBriefingIntent(text)) {
+      if (!opts.skipIntents && isBriefingIntent(text)) {
         setMessages((prev) => [...prev, { id: uid('u'), role: 'user', text, at: Date.now() }]);
         void runDigest({ force: false, viaVoice: Boolean(opts.viaVoice) });
         return;
       }
 
-      const researchQuery = extractResearchQuery(text);
+      const researchQuery = opts.skipIntents ? null : extractResearchQuery(text);
       if (researchQuery) {
         void runResearch(researchQuery, text, Boolean(opts.viaVoice));
         return;
@@ -530,7 +608,7 @@ export default function App() {
       const assistantId = uid('a');
       setMessages((prev) => [
         ...prev,
-        { id: uid('u'), role: 'user', text, at: Date.now() },
+        { id: uid('u'), role: 'user', text: display, at: Date.now() },
         { id: assistantId, role: 'assistant', text: '', at: Date.now(), pending: true },
       ]);
       setInterim('');
@@ -541,6 +619,14 @@ export default function App() {
 
       const controller = new AbortController();
       abortRef.current = controller;
+
+      // Hard stop for a brain that accepts the request and then goes quiet.
+      // Without this the bubble spins forever and "computing…" becomes a lie.
+      let timedOut = false;
+      const watchdog = window.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 110_000);
 
       let accumulated = '';
       let speakBuffer = '';
@@ -584,6 +670,16 @@ export default function App() {
                 provider = event.brain.provider;
                 model = event.brain.model;
                 setBrainLabel(event.brain.label || event.brain.provider);
+                // Name the brain on the bubble while it is still thinking — the
+                // caption used to say "honey core" for any pending reply.
+                patch({ brain: event.brain.label || event.brain.provider, model: event.brain.model });
+                break;
+              case 'status':
+                addToast(
+                  event.seconds
+                    ? `Still working — the model has not started speaking yet (${event.seconds}s)`
+                    : 'Still working…',
+                );
                 break;
               case 'delta': {
                 accumulated += event.text;
@@ -629,7 +725,22 @@ export default function App() {
         patch({ pending: false, brain: provider === 'demo' ? 'honey core' : provider, model });
         setHud(speakerRef.current?.speaking ? 'speaking' : 'idle');
       } catch (error: any) {
-        if (error?.name === 'AbortError') {
+        if (timedOut) {
+          setMessages((prev) => [
+            ...prev.filter((m) => m.id !== assistantId),
+            {
+              id: uid('s'),
+              role: 'system',
+              text:
+                'The brain went quiet for almost two minutes. Open Settings → Test link, and pin a fast model — claude-sonnet-4.5 answers in about a second, where a reasoning model can sit silent for a minute.',
+              at: Date.now(),
+              error: true,
+            },
+          ]);
+          setHud('error');
+          cues.error();
+          window.setTimeout(() => setHud('idle'), 2600);
+        } else if (error?.name === 'AbortError') {
           patch({ pending: false, text: accumulated || '(interrupted)' });
         } else {
           setMessages((prev) => [
@@ -648,6 +759,7 @@ export default function App() {
           window.setTimeout(() => setHud('idle'), 2600);
         }
       } finally {
+        window.clearTimeout(watchdog);
         abortRef.current = null;
         setBusy(false);
         if (!speakerRef.current?.speaking) {
@@ -658,8 +770,16 @@ export default function App() {
     [messages, runAction, runDigest, runResearch],
   );
 
-  sendRef.current = (text: string) => {
-    void send(text, { viaVoice: true });
+  closeSheetsRef.current = () => {
+    setSettingsOpen(false);
+    setDeckOpen(false);
+    // Drop the synthetic history entry so one back gesture does not land on a
+    // sheet that is already closed.
+    if (history.state?.honeySheet) history.back();
+  };
+
+  sendRef.current = (text: string, opts?: SendOptions) => {
+    void send(text, { viaVoice: true, ...opts });
   };
 
   /* -------------------------------------------------------------- mic UI */
@@ -919,7 +1039,7 @@ export default function App() {
 
       <Deck
         open={deckOpen}
-        onClose={() => setDeckOpen(false)}
+        onClose={() => closeSheetsRef.current()}
         settings={settings}
         config={config}
         onResearch={(topic) => void send(`research ${topic}`)}
@@ -932,7 +1052,7 @@ export default function App() {
 
       <SettingsPanel
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => closeSheetsRef.current()}
         settings={settings}
         update={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
         config={config}

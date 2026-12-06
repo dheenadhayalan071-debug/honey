@@ -14,6 +14,24 @@ function int(value, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+/**
+ * Provider keys under their conventional names. Pasting `OPENROUTER_API_KEY`
+ * into a hosting dashboard should be enough to give Honey a brain — nobody
+ * should have to discover that we only read `HONEY_API_KEY`.
+ * Order matters: the first key that exists becomes the server brain.
+ */
+const PROVIDER_KEYS = [
+  ['openrouter', 'OPENROUTER_API_KEY', env.OPENROUTER_API_KEY, env.OPENROUTER_MODEL],
+  ['openai', 'OPENAI_API_KEY', env.OPENAI_API_KEY, env.OPENAI_MODEL],
+  ['groq', 'GROQ_API_KEY', env.GROQ_API_KEY, env.GROQ_MODEL],
+  ['anthropic', 'ANTHROPIC_API_KEY', env.ANTHROPIC_API_KEY, env.ANTHROPIC_MODEL],
+  ['gemini', 'GEMINI_API_KEY', env.GEMINI_API_KEY || env.GOOGLE_API_KEY, env.GEMINI_MODEL],
+].map(([provider, name, key, model]) => [provider, name, key || '', model || '']);
+
+const detected = PROVIDER_KEYS.find(([, , key]) => Boolean(key.trim()));
+const explicitProvider = (env.HONEY_PROVIDER || '').trim().toLowerCase();
+const resolvedProvider = explicitProvider || detected?.[0] || (env.OPENJARVIS_URL ? 'openjarvis' : '');
+
 export const config = {
   version: '0.1.0',
   name: 'Honey',
@@ -26,10 +44,12 @@ export const config = {
   brain: {
     // Setting OPENJARVIS_URL alone is enough: it becomes the server brain, so a
     // phone that has never been configured talks to your own core immediately.
-    provider: (env.HONEY_PROVIDER || (env.OPENJARVIS_URL ? 'openjarvis' : '')).toLowerCase(), // openai|groq|openrouter|anthropic|gemini|openjarvis|ollama|custom
-    apiKey: env.HONEY_API_KEY || '',
+    provider: resolvedProvider.toLowerCase(), // openai|groq|openrouter|anthropic|gemini|openjarvis|ollama|custom
+    apiKey: env.HONEY_API_KEY || detected?.[2] || '',
     baseUrl: env.HONEY_BASE_URL || '',
-    model: env.HONEY_MODEL || env.OPENJARVIS_MODEL || '',
+    model: env.HONEY_MODEL || detected?.[3] || env.OPENJARVIS_MODEL || '',
+    /** Which env var supplied the key — shown in the deck, never the value. */
+    keySource: env.HONEY_API_KEY ? 'HONEY_API_KEY' : detected?.[1] || '',
     temperature: Number(env.HONEY_TEMPERATURE || 0.6),
   },
 

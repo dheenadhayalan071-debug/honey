@@ -1,6 +1,13 @@
 {
-  "//": "Root project file so a bare `tsc` at the repo root resolves the web app with the right settings. Without it, tooling that type-checks from here falls back to Node16 resolution and no JSX, which is what produced TS2835/TS17004 on every .tsx import.",
+  "//": "Root project file so a bare `tsc` resolves the web app with the right settings. Without it, tooling that type-checks from the repo root falls back to Node16 resolution and no JSX — the TS2835/TS17004 wall on every .tsx import.",
+  "//compilerOptions": "module/moduleResolution/jsx are restated here on purpose: `extends` is the source of truth, but those are exactly the options whose absence produces the .tsx import wall, so the root project defends itself even if web/tsconfig.json is edited later.",
   "extends": "./web/tsconfig.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "noEmit": true
+  },
   "include": ["web/src/**/*.ts", "web/src/**/*.tsx", "web/vite-env.d.ts"],
   "exclude": ["node_modules", "web/dist", "dist", "mobile", "api"]
 }
