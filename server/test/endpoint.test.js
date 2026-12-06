@@ -32,13 +32,13 @@ test('nothing is committed while the room is still noisy', () => {
 });
 
 test('a finished sentence in a quiet room commits', () => {
-  const done = shouldCommit({ stable: 600, quiet: 800, gated: true, waited: 2400 });
+  const done = shouldCommit({ stable: 600, quiet: 900, gated: true, waited: 2400 });
   assert.equal(done, true);
 });
 
 test('mid-sentence pauses are not an ending', () => {
-  const paused = shouldCommit({ stable: 500, quiet: 700, gated: false, waited: 900 });
-  assert.equal(paused, false);
+  assert.equal(shouldCommit({ stable: 500, quiet: 700, gated: false, waited: 900 }), false);
+  assert.equal(shouldCommit({ stable: 600, quiet: 700, gated: true, waited: 1500 }), false);
 });
 
 test('without an energy gate a longer silence is required', () => {

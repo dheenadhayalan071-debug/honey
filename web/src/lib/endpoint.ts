@@ -21,9 +21,10 @@ export interface EndpointSample {
 
 export const ENDPOINT = {
   /** the words must have stopped changing for this long… */
-  stableMin: 450,
-  /** …and the room must have been silent for this long */
-  quietMin: 650,
+  stableMin: 500,
+  /** …and the room must have been silent for this long. People pause to think
+      mid-sentence; a beat under a second must not end the sentence. */
+  quietMin: 850,
   /** without an energy gate, fall back to a longer pure-silence wait */
   ungatedStable: 1500,
   /** never hold a sentence hostage, even in a noisy room */
