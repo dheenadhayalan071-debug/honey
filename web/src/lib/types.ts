@@ -68,7 +68,7 @@ export type ChatEvent =
   | { type: 'delta'; text: string }
   | { type: 'thought'; text: string }
   | { type: 'action'; action: Action }
-  | { type: 'status'; phase: 'waiting' | 'working'; seconds?: number }
+  | { type: 'status'; phase: 'waiting' | 'working'; seconds?: number; note?: string }
   | { type: 'error'; message: string; provider?: string }
   | { type: 'done'; text: string; brain: string; model: string | null };
 

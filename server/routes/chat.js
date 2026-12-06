@@ -205,17 +205,38 @@ chatRouter.post('/', async (req, res) => {
       for (const action of reply.actions || []) sendAction(action);
       await streamDemo(reply.text, send, isClosed);
     } else {
-      const result = await streamChat({
-        brain,
-        messages: withSystem(messages, context),
-        signal: controller.signal,
-        onDelta: (chunk) => {
-          if (!text) stopBeats();
-          text += chunk;
-          send({ type: 'delta', text: chunk });
-        },
-        onThought: (chunk) => send({ type: 'thought', text: chunk }),
-      });
+      const ask = (target) =>
+        streamChat({
+          brain: target,
+          messages: withSystem(messages, context),
+          signal: controller.signal,
+          onDelta: (chunk) => {
+            if (!text) stopBeats();
+            text += chunk;
+            send({ type: 'delta', text: chunk });
+          },
+          onThought: (chunk) => send({ type: 'thought', text: chunk }),
+        });
+
+      let result;
+      try {
+        result = await ask(brain);
+      } catch (error) {
+        // A pinned model that answers with nothing (a reasoning model eating its
+        // token budget) is worse than the ranked default. Retry once unpinned and
+        // say so, instead of asking the user to go and edit a text field.
+        if (error?.code === 'empty' && brain.model) {
+          send({
+            type: 'status',
+            phase: 'working',
+            note: `${brain.model} answered with no text — retrying on the best ranked model`,
+          });
+          text = '';
+          result = await ask({ ...brain, model: '' });
+        } else {
+          throw error;
+        }
+      }
       text = result.text || text;
       // detectModel() may have resolved "auto" — surface the real model.
       if (result.model) usedBrain = { ...brain, model: result.model };

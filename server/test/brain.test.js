@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { demoReply } from '../brain/demo.js';
 import { execFileSync } from 'node:child_process';
-import { attributionHeaders, pickBestModel, resolveBrain, scoreModel, streamChat, testBrain } from '../brain/providers.js';
+import { attributionHeaders, diagnoseBrain, pickBestModel, resolveBrain, scoreModel, streamChat, testBrain } from '../brain/providers.js';
 
 const ctx = {
   address: 'sir',
@@ -307,4 +307,119 @@ test('one provider key in the environment is a complete brain', () => {
   assert.equal(explicit.keySource, 'HONEY_API_KEY');
 
   assert.equal(read({}).provider, '', 'no key means no brain');
+});
+
+test('a CRLF-framed SSE stream still yields tokens', async () => {
+  const { server, url } = await upstream((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Hello' } }] })}\r\n\r\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: ' there' }, finish_reason: 'stop' }] })}\r\n\r\n`);
+    res.end('data: [DONE]\r\n\r\n');
+  });
+  try {
+    const brain = resolveBrain({ brain: { provider: 'openrouter', apiKey: 'k', baseUrl: url, model: 'anthropic/claude-sonnet-4.5' } });
+    const out = await streamChat({ brain, messages: [{ role: 'user', content: 'hi' }], onDelta: () => {} });
+    assert.equal(out.text, 'Hello there');
+  } finally {
+    server.close();
+  }
+});
+
+test('a stream with no content falls back to a plain completion', async () => {
+  // Some upstreams 200 with reasoning-only frames and no content — exactly the
+  // "the brain returned an empty answer" complaint.
+  const { server, url } = await upstream((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+    });
+    req.on('end', () => {
+      const streamed = JSON.parse(body || '{}').stream !== false;
+      if (streamed) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'thinking…' } }] })}\n\n`);
+        res.end(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\ndata: [DONE]\n\n`);
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'ready' }, finish_reason: 'stop' }] }));
+    });
+  });
+  try {
+    const brain = resolveBrain({ brain: { provider: 'openrouter', apiKey: 'k', baseUrl: url, model: 'openai/gpt-5' } });
+    const out = await streamChat({ brain, messages: [{ role: 'user', content: 'hi' }], onDelta: () => {} });
+    assert.equal(out.text, 'ready');
+    assert.equal(out.retried, true);
+  } finally {
+    server.close();
+  }
+});
+
+test('an empty answer names the model and the finish reason', async () => {
+  const { server, url } = await upstream((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+    });
+    req.on('end', () => {
+      if (JSON.parse(body || '{}').stream !== false) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.end(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\ndata: [DONE]\n\n`);
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: '' }, finish_reason: 'length' }] }));
+    });
+  });
+  try {
+    const brain = resolveBrain({ brain: { provider: 'openrouter', apiKey: 'k', baseUrl: url, model: 'openai/gpt-5' } });
+    await assert.rejects(
+      () => streamChat({ brain, messages: [{ role: 'user', content: 'hi' }], onDelta: () => {} }),
+      (error) => {
+        assert.match(error.message, /no text/);
+        assert.match(error.message, /openai\/gpt-5/);
+        assert.match(error.message, /length/);
+        return true;
+      },
+    );
+  } finally {
+    server.close();
+  }
+});
+
+test('diagnostics report every probe with its raw answer', async () => {
+  const { server, url } = await upstream((req, res) => {
+    if (req.url.endsWith('/models')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ data: [{ id: 'anthropic/claude-sonnet-4.5' }, { id: 'openai/text-embedding-3-large' }] }));
+    }
+    if (req.url.endsWith('/key')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ data: { limit: 10, usage: 0.4, is_free_tier: false } }));
+    }
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+    });
+    req.on('end', () => {
+      if (JSON.parse(body || '{}').stream !== false) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'ready' } }] })}\n\n`);
+        return res.end('data: [DONE]\n\n');
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'ready' }, finish_reason: 'stop' }] }));
+    });
+  });
+  try {
+    const brain = resolveBrain({ brain: { provider: 'openrouter', apiKey: 'k', baseUrl: url } });
+    const report = await diagnoseBrain(brain);
+    const names = report.steps.map((step) => step.name);
+    assert.deepEqual(names, ['endpoint', 'catalogue', 'credits', 'model', 'completion', 'stream']);
+    assert.equal(report.ok, true);
+    assert.match(report.steps.find((s) => s.name === 'credits').detail, /limit 10/);
+    assert.equal(report.model, 'anthropic/claude-sonnet-4.5');
+  } finally {
+    server.close();
+  }
 });

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ProviderSpec, ServerConfig, Settings } from '../lib/types';
-import { testBrain } from '../lib/api';
+import { type BrainDiagnosis, diagnoseBrain, testBrain } from '../lib/api';
 import { BackIcon, CloseIcon, DownloadIcon, SpeakerIcon } from './Icons';
 
 interface SettingsPanelProps {
@@ -46,6 +46,8 @@ export function SettingsPanel({
   onInstall,
 }: SettingsPanelProps) {
   const [test, setTest] = useState<TestState>({ state: 'idle' });
+  const [diagnosis, setDiagnosis] = useState<BrainDiagnosis | null>(null);
+  const [diagnosing, setDiagnosing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
@@ -94,6 +96,16 @@ export function SettingsPanel({
       baseUrl: provider.id === 'demo' || provider.id === 'server' ? '' : provider.defaultUrl || (provider.id === settings.brain.provider ? settings.brain.baseUrl : ''),
       model: provider.id === 'demo' || provider.id === 'server' ? '' : settings.brain.provider === provider.id ? settings.brain.model : '',
     });
+  };
+
+  const runDiagnosis = async () => {
+    setDiagnosing(true);
+    setDiagnosis(null);
+    try {
+      setDiagnosis(await diagnoseBrain(settings.brain, settings.accessToken));
+    } finally {
+      setDiagnosing(false);
+    }
   };
 
   const runTest = async () => {
@@ -212,23 +224,55 @@ export function SettingsPanel({
                 </div>
                 <div className="field">
                   <label htmlFor="brain-model">Model</label>
-                  <input
-                    id="brain-model"
-                    type="text"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    placeholder="auto-detect"
-                    value={settings.brain.model}
-                    onChange={(event) => setBrain({ model: event.target.value.trim() })}
-                  />
+                  <div className="field-inline">
+                    <input
+                      id="brain-model"
+                      type="text"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder="auto — best fast model"
+                      value={settings.brain.model}
+                      onChange={(event) => setBrain({ model: event.target.value.trim() })}
+                    />
+                    {settings.brain.model && (
+                      <button type="button" className="btn ghost" onClick={() => setBrain({ model: '' })}>
+                        Auto
+                      </button>
+                    )}
+                  </div>
+                  <span className="hint">
+                    Leave blank (or tap Auto) to let Honey rank the catalogue — it picks a fast chat model. A pinned
+                    reasoning model such as <code>openai/gpt-5</code> or <code>o3</code> can spend its whole token
+                    budget thinking and answer with nothing.
+                  </span>
                 </div>
 
                 <div className="btn-row">
                   <button className="btn accent" type="button" onClick={runTest} disabled={test.state === 'testing'}>
                     {test.state === 'testing' ? 'Linking…' : 'Test link'}
                   </button>
+                  <button className="btn" type="button" onClick={runDiagnosis} disabled={diagnosing}>
+                    {diagnosing ? 'Probing…' : 'Diagnose'}
+                  </button>
                 </div>
+                {diagnosis && (
+                  <div className="diagnosis" role="status">
+                    <div className={`diagnosis-head ${diagnosis.ok ? 'ok' : 'bad'}`}>
+                      {diagnosis.ok ? '● All probes passed' : '● Something is failing'}
+                      {diagnosis.model ? ` · ${diagnosis.model}` : ''}
+                      {typeof diagnosis.ms === 'number' ? ` · ${diagnosis.ms}ms` : ''}
+                    </div>
+                    <ul>
+                      {diagnosis.steps.map((step) => (
+                        <li key={step.name} className={step.ok ? 'ok' : 'bad'}>
+                          <strong>{step.ok ? '✓' : '✗'} {step.name}</strong>
+                          <span>{step.detail}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 {test.state === 'ok' && (
                   <div className="status-line ok">
                     ● Linked — {test.detail}

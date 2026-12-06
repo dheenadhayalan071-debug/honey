@@ -676,9 +676,10 @@ export default function App() {
                 break;
               case 'status':
                 addToast(
-                  event.seconds
-                    ? `Still working — the model has not started speaking yet (${event.seconds}s)`
-                    : 'Still working…',
+                  event.note ||
+                    (event.seconds
+                      ? `Still working — the model has not started speaking yet (${event.seconds}s)`
+                      : 'Still working…'),
                 );
                 break;
               case 'delta': {
@@ -971,12 +972,39 @@ export default function App() {
           <span className="rail-item rail-model">{config.serverBrain.model}</span>
         ) : null}
         <span className="rail-spacer" />
-        <span className="rail-item">{wakeOn ? 'wake armed' : 'wake off'}</span>
+        <button
+          type="button"
+          className={`rail-item rail-wake ${wakeOn ? 'is-live' : ''}`}
+          onClick={() => {
+            if (!voiceReady) {
+              addToast('This browser has no voice engine — Chrome or Edge on Android can listen');
+              return;
+            }
+            setSettings((prev) => ({ ...prev, wakeEnabled: !prev.wakeEnabled }));
+            if (!wakeOn) addToast(`Arming the mic — say “${wakeWord}”`);
+          }}
+          aria-pressed={wakeOn}
+          aria-label={wakeOn ? 'Wake word armed — tap to disarm' : 'Arm the wake word'}
+        >
+          <i className="dot" />
+          {wakeOn ? 'wake armed' : 'wake off · tap to arm'}
+        </button>
       </div>
 
       <main className="stage">
         <div style={{ paddingTop: 4 }}>
-          <Reactor state={hud} onClick={toggleMic} compact={messages.length > 0} label={`Tap reactor · say “${wakeWord}”`} />
+          <Reactor
+            state={hud}
+            onClick={toggleMic}
+            compact={messages.length > 0}
+            label={
+              settings.wakeEnabled
+                ? `Tap reactor · say “${wakeWord}”`
+                : voiceReady
+                  ? `Tap reactor to talk · ${wakeWord} is off`
+                  : 'Tap reactor to talk'
+            }
+          />
         </div>
 
         <Transcript

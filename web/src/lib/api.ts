@@ -96,6 +96,30 @@ export async function testBrain(brain: BrainConfig, accessToken: string): Promis
   return res.json();
 }
 
+export interface DiagnoseStep {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface BrainDiagnosis {
+  ok: boolean;
+  provider?: string;
+  model?: string | null;
+  ms?: number;
+  steps: DiagnoseStep[];
+}
+
+export async function diagnoseBrain(brain: BrainConfig, accessToken: string): Promise<BrainDiagnosis> {
+  const res = await fetch('/api/system/brain/diagnose', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(accessToken) },
+    body: JSON.stringify(brain),
+  });
+  if (!res.ok) return { ok: false, steps: [{ name: 'request', ok: false, detail: await errorMessage(res) }] };
+  return res.json();
+}
+
 export interface HistoryRow {
   role: string;
   content: string;

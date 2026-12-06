@@ -3,7 +3,7 @@
  */
 import express from 'express';
 import { config } from '../config.js';
-import { PROVIDERS, resolveBrain, testBrain } from '../brain/providers.js';
+import { PROVIDERS, diagnoseBrain, resolveBrain, testBrain } from '../brain/providers.js';
 import { loadHistory, clearHistory, syncEnabled } from '../store.js';
 
 export const systemRouter = express.Router();
@@ -67,6 +67,22 @@ systemRouter.post('/brain/test', async (req, res) => {
       provider: brain.provider,
       detail: error.message || 'Could not reach that brain.',
       hint: error.detail || '',
+    });
+  }
+});
+
+/** Why is it not answering? Four probes with the raw upstream answers. */
+systemRouter.post('/brain/diagnose', async (req, res) => {
+  const brain = resolveBrain({ brain: req.body || {} });
+  try {
+    res.json(await diagnoseBrain(brain));
+  } catch (error) {
+    res.status(200).json({
+      ok: false,
+      provider: brain.provider,
+      model: brain.model || null,
+      ms: 0,
+      steps: [{ name: 'probe', ok: false, detail: error.message || 'Diagnostics failed.' }],
     });
   }
 });

@@ -349,7 +349,7 @@ export async function* sseEvents(response) {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
       let boundary;
       while ((boundary = buffer.indexOf('\n\n')) !== -1) {
         const chunk = buffer.slice(0, boundary);
@@ -408,7 +408,9 @@ export async function streamChat({ brain, messages, signal, onDelta, onThought }
       model,
       messages: clean,
       temperature: brain.temperature,
-      max_tokens: 700,
+      // Reasoning-capable models spend part of this budget thinking; 700 was
+      // enough for a chat model and not for anything that reasons first.
+      max_tokens: 1500,
       stream: true,
     }),
   });
@@ -416,10 +418,19 @@ export async function streamChat({ brain, messages, signal, onDelta, onThought }
   if (!res.ok) throw await upstreamError(res, brain.label);
 
   let text = '';
+  let finishReason = null;
+  let frames = 0;
+  let sample = '';
   for await (const event of sseEvents(res)) {
-    if (event.error) throw new BrainError('upstream', event.error.message || 'Upstream error', 502);
+    frames += 1;
+    if (sample.length < 400) sample += `${JSON.stringify(event).slice(0, 160)} `;
+    if (event.error) {
+      const detail = event.error.message || JSON.stringify(event.error);
+      throw new BrainError('upstream', `${brain.label}: ${detail}`, 502);
+    }
     const choice = event.choices?.[0];
     if (!choice) continue;
+    if (choice.finish_reason) finishReason = choice.finish_reason;
     const delta = choice.delta || {};
     if (delta.reasoning_content && onThought) onThought(delta.reasoning_content);
     if (delta.content) {
@@ -427,7 +438,58 @@ export async function streamChat({ brain, messages, signal, onDelta, onThought }
       onDelta(delta.content);
     }
   }
-  return { text, model, provider: brain.provider };
+
+  if (text.trim()) return { text, model, provider: brain.provider };
+
+  // A 200 with no text is the most confusing failure there is ("the brain
+  // returned an empty answer"). Try once without streaming — some upstreams
+  // only fill `content` on the non-streaming path — and if that is empty too,
+  // say exactly what came back instead of shrugging.
+  const retry = await completeOnce({ brain, model, messages: clean, signal });
+  if (retry.text.trim()) {
+    onDelta(retry.text);
+    return { text: retry.text, model, provider: brain.provider, retried: true };
+  }
+
+  throw new BrainError(
+    'empty',
+    `${brain.label} answered ${model} with no text (${frames} stream frames, finish_reason: ${
+      finishReason || 'none'
+    }). Next frames: ${sample.trim().slice(0, 260) || 'none'}`,
+    502,
+  );
+}
+
+/**
+ * One non-streaming completion. Used as the fallback when a stream produces no
+ * content, and by the diagnostics probe.
+ */
+export async function completeOnce({ brain, model, messages, signal, maxTokens = 400 }) {
+  const res = await fetch(`${brain.baseUrl}/chat/completions`, {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(brain.apiKey ? { Authorization: `Bearer ${brain.apiKey}` } : {}),
+      ...attributionHeaders(brain),
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: brain.temperature,
+      max_tokens: maxTokens,
+      stream: false,
+    }),
+  });
+  if (!res.ok) throw await upstreamError(res, brain.label);
+  const data = await res.json().catch(() => ({}));
+  const text = data?.choices?.[0]?.message?.content || '';
+  return {
+    text: typeof text === 'string' ? text : '',
+    model: data?.model || model,
+    finishReason: data?.choices?.[0]?.finish_reason || null,
+    usage: data?.usage || null,
+  };
 }
 
 async function streamAnthropic({ brain, messages, signal, onDelta }) {
@@ -468,6 +530,105 @@ async function streamAnthropic({ brain, messages, signal, onDelta }) {
 }
 
 /** Validate a brain configuration without sending a full conversation. */
+/**
+ * "Is it a bug, or how do I link it?" — answered with evidence rather than a
+ * shrug. Four probes in order: catalogue, key/credits (OpenRouter), a plain
+ * completion, and the stream the app actually uses. Each step carries the raw
+ * upstream answer, so a failure names its own cause.
+ */
+export async function diagnoseBrain(brain) {
+  const started = Date.now();
+  const steps = [];
+  const add = (name, ok, detail) => steps.push({ name, ok: Boolean(ok), detail: String(detail || '').slice(0, 320) });
+
+  if (!brain || brain.kind === 'demo') {
+    return { ok: true, provider: 'demo', model: null, ms: 0, steps: [{ name: 'brain', ok: true, detail: 'Offline core — no key involved.' }] };
+  }
+
+  const auth = brain.apiKey ? { Authorization: `Bearer ${brain.apiKey}` } : {};
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  const signal = controller.signal;
+  let model = brain.model && brain.model !== 'auto' ? brain.model : '';
+
+  try {
+    add('endpoint', true, brain.baseUrl);
+
+    try {
+      const res = await fetch(`${brain.baseUrl}/models`, { headers: { ...auth, ...attributionHeaders(brain) }, signal });
+      const data = await res.json().catch(() => ({}));
+      const ids = Array.isArray(data?.data) ? data.data.map((entry) => entry?.id).filter(Boolean) : [];
+      const best = pickBestModel(ids);
+      add('catalogue', res.ok, res.ok ? `${ids.length} models · would pick ${best || 'nothing usable'}` : `HTTP ${res.status}`);
+      if (!model) model = best || PROVIDERS[brain.provider]?.defaultModel || '';
+    } catch (error) {
+      add('catalogue', false, error.message);
+    }
+
+    if (brain.provider === 'openrouter') {
+      try {
+        const res = await fetch(`${brain.baseUrl}/key`, { headers: auth, signal });
+        const data = await res.json().catch(() => ({}));
+        const info = data?.data || {};
+        add(
+          'credits',
+          res.ok,
+          res.ok
+            ? `limit ${info.limit ?? 'unset'} · used ${info.usage ?? 0} · free tier ${info.is_free_tier ?? '?'}`
+            : `HTTP ${res.status} — key rejected`,
+        );
+      } catch (error) {
+        add('credits', false, error.message);
+      }
+    }
+
+    if (!model) {
+      add('model', false, 'No model could be resolved — set one in Settings.');
+    } else {
+      add('model', true, model);
+      try {
+        const out = await completeOnce({
+          brain,
+          model,
+          messages: [{ role: 'user', content: 'Reply with the single word: ready' }],
+          signal,
+          maxTokens: 64,
+        });
+        add(
+          'completion',
+          out.text.trim(),
+          out.text.trim() ? `"${out.text.trim().slice(0, 40)}" · finish ${out.finishReason}` : `empty body · finish ${out.finishReason}`,
+        );
+      } catch (error) {
+        add('completion', false, error.message);
+      }
+
+      try {
+        const out = await streamChat({
+          brain: { ...brain, model },
+          messages: [{ role: 'user', content: 'Reply with the single word: ready' }],
+          signal,
+          onDelta: () => {},
+          onThought: () => {},
+        });
+        add('stream', out.text.trim(), `${out.text.trim().length} chars${out.retried ? ' · via non-stream fallback' : ''}`);
+      } catch (error) {
+        add('stream', false, error.message);
+      }
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return {
+    ok: steps.every((step) => step.ok),
+    provider: brain.provider,
+    model: model || null,
+    ms: Date.now() - started,
+    steps,
+  };
+}
+
 export async function testBrain(brain) {
   const started = Date.now();
   if (brain.kind === 'demo') return { ok: true, brain: 'demo', detail: 'Offline core ready.', latencyMs: 0 };
