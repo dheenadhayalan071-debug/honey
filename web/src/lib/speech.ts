@@ -48,6 +48,8 @@ export class VoiceLink {
   private manualStop = false;
   private starting = false;
   private lastWakeAt = 0;
+  private commitTimer: number | null = null;
+  private liveText = '';
 
   constructor(handlers: VoiceHandlers) {
     this.handlers = handlers;
@@ -123,18 +125,53 @@ export class VoiceLink {
     return rec;
   }
 
+  /**
+   * Chrome keeps a `continuous` session open and often never marks a result as
+   * final — the transcript just keeps being replaced. That is why speech sat in
+   * the box and never sent. So we do what humans do: when the talking stops,
+   * assume the sentence is finished and send it.
+   */
+  private scheduleCommit(delay = 1500) {
+    if (this.commitTimer) window.clearTimeout(this.commitTimer);
+    this.commitTimer = window.setTimeout(() => {
+      this.commitTimer = null;
+      this.commitLive();
+    }, delay);
+  }
+
+  private commitLive() {
+    if (this.commitTimer) window.clearTimeout(this.commitTimer);
+    this.commitTimer = null;
+    const text = this.liveText.trim();
+    this.liveText = '';
+    if (!text) return;
+
+    if (this.mode === 'dictate') {
+      if (text.toLowerCase() === this.lastEmitted) return;
+      this.lastEmitted = text.toLowerCase();
+      this.handlers.onUtterance?.(text);
+      this.stopDictation();
+      return;
+    }
+
+    if (this.mode !== 'wake') return;
+    if (text.toLowerCase() === this.lastEmitted) return;
+    this.lastEmitted = text.toLowerCase();
+    this.awaitingCommandUntil = 0;
+    this.handlers.onCommand?.(text);
+    this.cycle();
+  }
+
   private handleTranscript(finalText: string, interim: string) {
     this.handlers.onInterim?.(interim || finalText);
 
     if (this.mode === 'dictate') {
-      if (finalText.trim()) {
-        const text = finalText.trim();
-        if (text.toLowerCase() !== this.lastEmitted) {
-          this.lastEmitted = text.toLowerCase();
-          this.handlers.onUtterance?.(text);
-        }
-        this.stopDictation();
-      }
+      const spoken = (finalText || interim || '').trim();
+      if (!spoken) return;
+      this.liveText = spoken;
+      // A final result is authoritative; otherwise commit on silence.
+      if (finalText.trim()) this.commitLive();
+      else this.scheduleCommit(1500);
       return;
     }
 
@@ -154,22 +191,20 @@ export class VoiceLink {
       this.handlers.onWake?.();
     }
 
-    if (!finalClean) return;
-
     const armed = Date.now() < this.awaitingCommandUntil;
-    const index = this.wakeIndex(finalClean);
+    const spoken = finalClean || interimClean;
+    if (!spoken) return;
+
+    const index = this.wakeIndex(spoken);
     if (!armed && index < 0) return;
 
     // Strip the wake word (and anything before it) from the command.
-    const command = (index >= 0 ? finalClean.slice(index + keyword.length) : finalClean).trim();
-
-    this.awaitingCommandUntil = 0;
+    const command = (index >= 0 ? spoken.slice(index + keyword.length) : spoken).trim();
     if (command.length < 2) return; // wake word only — keep waiting
-    if (command === this.lastEmitted) return;
 
-    this.lastEmitted = command;
-    this.handlers.onCommand?.(command);
-    this.cycle();
+    this.liveText = command;
+    if (finalClean) this.commitLive();
+    else this.scheduleCommit(1800);
   }
 
   /** Restart the recogniser so a transcript can't fire twice. */
@@ -204,7 +239,7 @@ export class VoiceLink {
     return true;
   }
 
-  startDictation() {
+  startDictation(windowMs = 15_000) {
     if (!this.supported) return false;
     this.manualStop = false;
     this.mode = 'dictate';
@@ -212,13 +247,16 @@ export class VoiceLink {
     this.ensureStarted();
     this.handlers.onListeningChange?.(true);
     if (this.dictationTimer) window.clearTimeout(this.dictationTimer);
-    this.dictationTimer = window.setTimeout(() => this.stopDictation(), 15_000);
+    this.dictationTimer = window.setTimeout(() => this.stopDictation(), windowMs);
     return true;
   }
 
   stopDictation() {
     if (this.dictationTimer) window.clearTimeout(this.dictationTimer);
     this.dictationTimer = null;
+    if (this.commitTimer) window.clearTimeout(this.commitTimer);
+    this.commitTimer = null;
+    this.liveText = '';
     this.mode = 'off';
     this.awaitingCommandUntil = 0;
     this.manualStop = true;
@@ -235,6 +273,9 @@ export class VoiceLink {
     this.mode = 'off';
     this.manualStop = true;
     if (this.restartTimer) window.clearTimeout(this.restartTimer);
+    if (this.commitTimer) window.clearTimeout(this.commitTimer);
+    this.commitTimer = null;
+    this.liveText = '';
     try {
       this.rec?.stop();
     } catch {

@@ -44,7 +44,7 @@ export function Composer({ onSend, onMic, onStop, listening, speaking, busy, tts
           ref={inputRef}
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          placeholder={listening ? 'Listening…' : 'Ask Honey…'}
+          placeholder={listening ? 'Listening — pause and it sends…' : 'Ask Honey…'}
           aria-label="Message Honey"
           autoComplete="off"
           autoCorrect="off"

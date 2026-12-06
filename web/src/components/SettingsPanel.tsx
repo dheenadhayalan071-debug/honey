@@ -329,6 +329,20 @@ export function SettingsPanel({
                 onClick={() => update({ ttsEnabled: !settings.ttsEnabled })}
               />
             </div>
+            <div className="row">
+              <div className="row-label">
+                Conversation mode
+                <small>
+                  Speak, get an answer out loud, and the mic reopens by itself — no wake word, no taps
+                </small>
+              </div>
+              <button
+                className="switch"
+                aria-pressed={settings.conversation}
+                aria-label="Enable conversation mode"
+                onClick={() => update({ conversation: !settings.conversation })}
+              />
+            </div>
             <div className="field">
               <label htmlFor="voice">Voice</label>
               <select id="voice" value={settings.voiceURI} onChange={(event) => update({ voiceURI: event.target.value })}>

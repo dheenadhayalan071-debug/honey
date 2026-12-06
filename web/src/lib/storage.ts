@@ -17,6 +17,7 @@ export const defaultSettings: Settings = {
   address: 'sir',
   wakeEnabled: false,
   ttsEnabled: true,
+  conversation: true,
   voiceURI: '',
   rate: 1,
   notes: [],

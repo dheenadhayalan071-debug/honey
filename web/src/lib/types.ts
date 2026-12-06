@@ -24,6 +24,8 @@ export interface Settings {
   address: string;
   wakeEnabled: boolean;
   ttsEnabled: boolean;
+  /** Hands-free back-and-forth: after Honey speaks, open the mic again. */
+  conversation: boolean;
   voiceURI: string;
   rate: number;
   notes: string[];

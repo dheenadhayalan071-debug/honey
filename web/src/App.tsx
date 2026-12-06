@@ -50,6 +50,8 @@ export default function App() {
   type SendOptions = { viaVoice?: boolean; skipIntents?: boolean; display?: string };
   const sendRef = useRef<(text: string, opts?: SendOptions) => void>(() => {});
   const resumeWakeRef = useRef<() => void>(() => {});
+  /** True while the last thing the user did was speak, not type. */
+  const conversationTurnRef = useRef(false);
   const batteryRef = useRef<number | null>(null);
   const fxTimer = useRef<number | null>(null);
   const digestUrlRef = useRef<string | null>(null);
@@ -121,14 +123,25 @@ export default function App() {
     fxTimer.current = window.setTimeout(() => setFx(null), 2600);
   }, []);
 
+  /**
+   * Where the microphone goes when Honey stops talking. In conversation mode a
+   * voice turn hands the mic straight back, so talking to it is a dialogue
+   * instead of a sequence of taps; otherwise it falls back to the wake word.
+   */
   const resumeWake = useCallback(() => {
     const link = voiceRef.current;
     if (!link?.supported) return;
     const s = settingsRef.current;
-    if (!s.wakeEnabled || settingsOpenRef.current || speakerRef.current?.speaking) return;
-    if (link.activeMode === 'off') {
-      link.startWake(configRef.current?.wakeWord || 'honey');
+    if (settingsOpenRef.current || speakerRef.current?.speaking) return;
+    if (link.activeMode !== 'off') return;
+
+    if (s.conversation && conversationTurnRef.current) {
+      if (link.startDictation(20_000)) {
+        setHud('listening');
+        return;
+      }
     }
+    if (s.wakeEnabled) link.startWake(configRef.current?.wakeWord || 'honey');
   }, []);
   resumeWakeRef.current = resumeWake;
 
@@ -586,6 +599,9 @@ export default function App() {
       const text = raw.trim();
       if (!text || busyRef.current) return;
       const display = opts.display ?? text;
+      // Remember how this turn started: spoken turns hand the mic back when the
+      // reply ends, typed ones do not.
+      conversationTurnRef.current = Boolean(opts.viaVoice);
 
       if (!opts.skipIntents && isBriefingIntent(text)) {
         setMessages((prev) => [...prev, { id: uid('u'), role: 'user', text, at: Date.now() }]);
