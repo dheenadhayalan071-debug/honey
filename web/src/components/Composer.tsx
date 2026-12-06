@@ -10,10 +10,22 @@ interface ComposerProps {
   busy: boolean;
   ttsEnabled: boolean;
   onToggleTts: () => void;
+  onSendNow: () => void;
   hint: string;
 }
 
-export function Composer({ onSend, onMic, onStop, listening, speaking, busy, ttsEnabled, onToggleTts, hint }: ComposerProps) {
+export function Composer({
+  onSend,
+  onMic,
+  onStop,
+  listening,
+  speaking,
+  busy,
+  ttsEnabled,
+  onToggleTts,
+  onSendNow,
+  hint,
+}: ComposerProps) {
   const [value, setValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -24,7 +36,9 @@ export function Composer({ onSend, onMic, onStop, listening, speaking, busy, tts
   const submit = () => {
     const text = value.trim();
     if (!text) {
-      onMic();
+      // Nothing typed: while the mic is hot this submits the sentence so far.
+      if (listening) onSendNow();
+      else onMic();
       return;
     }
     setValue('');
@@ -44,7 +58,7 @@ export function Composer({ onSend, onMic, onStop, listening, speaking, busy, tts
           ref={inputRef}
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          placeholder={listening ? 'Listening — pause and it sends…' : 'Ask Honey…'}
+          placeholder={listening ? 'Listening…' : 'Ask Honey…'}
           aria-label="Message Honey"
           autoComplete="off"
           autoCorrect="off"
@@ -65,7 +79,11 @@ export function Composer({ onSend, onMic, onStop, listening, speaking, busy, tts
             <StopIcon />
           </button>
         ) : (
-          <button type="submit" className="orb primary" aria-label={value.trim() ? 'Send' : 'Send or listen'}>
+          <button
+            type="submit"
+            className="orb primary"
+            aria-label={value.trim() ? 'Send' : listening ? 'Send what you said' : 'Send or listen'}
+          >
             <SendIcon />
           </button>
         )}

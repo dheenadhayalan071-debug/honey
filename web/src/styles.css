@@ -685,9 +685,16 @@ select:focus-visible {
   justify-content: flex-end;
 }
 
+.msg > div:not(.msg-body) {
+  /* The wrapper owns the width: `max-width: 86%` on the bubble itself resolved
+     against a shrink-to-fit parent and collapsed to min-content. */
+  min-width: 0;
+  max-width: 86%;
+}
+
 .msg-body {
   position: relative;
-  max-width: 86%;
+  max-width: 100%;
   padding: 11px 15px;
   border-radius: 16px;
   font-size: 16px;
@@ -699,6 +706,8 @@ select:focus-visible {
 }
 
 .msg.user .msg-body {
+  width: fit-content;
+  margin-left: auto;
   background: rgba(240, 166, 58, 0.13);
   border: 1px solid rgba(240, 166, 58, 0.24);
   border-bottom-right-radius: 5px;
@@ -1094,8 +1103,8 @@ select:focus-visible {
 .composer {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 6px 6px 18px;
+  gap: 5px;
+  padding: 5px 5px 5px 16px;
   border-radius: 999px;
   background: #131315;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1103,9 +1112,15 @@ select:focus-visible {
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 
+.composer .orb {
+  width: 40px;
+  height: 40px;
+}
+
 .composer .icon-btn {
-  width: 38px;
-  height: 38px;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
   border-radius: 50%;
   color: var(--muted);
 }
@@ -1120,9 +1135,10 @@ select:focus-visible {
 }
 
 .composer input {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   padding: 8px 0;
+  text-overflow: ellipsis;
   background: none;
   border: none;
   outline: none;

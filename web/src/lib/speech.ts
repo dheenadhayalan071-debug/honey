@@ -5,6 +5,7 @@
    ========================================================================== */
 
 import { cleanTranscript as clean, wakeIndex } from './wake';
+import { mergeTranscript, shouldCommit } from './endpoint';
 
 type RecognitionCtor = new () => any;
 
@@ -48,8 +49,18 @@ export class VoiceLink {
   private manualStop = false;
   private starting = false;
   private lastWakeAt = 0;
-  private commitTimer: number | null = null;
+  /* ---- end-of-speech detection: words + actual microphone energy ---- */
   private liveText = '';
+  private liveSince = 0;
+  private lastResultAt = 0;
+  private endpointTimer: number | null = null;
+  private micCtx: any = null;
+  private micStream: MediaStream | null = null;
+  private micTimer: number | null = null;
+  private noiseFloor = 0.006;
+  private lastLoudAt = 0;
+  /** Finals already folded into the sentence being built (Chrome finalises early). */
+  private finals = '';
 
   constructor(handlers: VoiceHandlers) {
     this.handlers = handlers;
@@ -99,6 +110,9 @@ export class VoiceLink {
 
     rec.onerror = (event: any) => {
       if (event.error === 'no-speech' || event.error === 'aborted') return;
+      // The energy gate can lose the microphone on some Androids; recognition
+      // matters more than the gate, so drop the gate and keep listening.
+      if (event.error === 'audio-capture') this.stopMonitor();
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         this.handlers.onError?.(event.error);
         this.hardStop();
@@ -126,24 +140,119 @@ export class VoiceLink {
   }
 
   /**
-   * Chrome keeps a `continuous` session open and often never marks a result as
-   * final — the transcript just keeps being replaced. That is why speech sat in
-   * the box and never sent. So we do what humans do: when the talking stops,
-   * assume the sentence is finished and send it.
+   * End of speech, not end of a timer.
+   *
+   * Chrome finalises results whenever it feels like it — the previous build sent
+   * the first fragment ("wh") and then kept listening, so a sentence arrived as
+   * two messages. So we accumulate finals into one sentence and only submit when
+   * the microphone has actually gone quiet: no new words for half a second AND
+   * no sound above the room's noise floor for two thirds of a second.
    */
-  private scheduleCommit(delay = 1500) {
-    if (this.commitTimer) window.clearTimeout(this.commitTimer);
-    this.commitTimer = window.setTimeout(() => {
-      this.commitTimer = null;
-      this.commitLive();
-    }, delay);
+  private startMonitor() {
+    if (this.micTimer != null || typeof navigator === 'undefined') return;
+    const md = navigator.mediaDevices;
+    if (!md?.getUserMedia) return;
+    void (async () => {
+      try {
+        const stream = await md.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        if (this.mode === 'off') {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
+        if (!Ctx) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        const ctx = new Ctx();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        source.connect(analyser);
+        const frame = new Float32Array(analyser.fftSize);
+        this.micCtx = ctx;
+        this.micStream = stream;
+        this.micTimer = window.setInterval(() => {
+          analyser.getFloatTimeDomainData(frame);
+          let sum = 0;
+          for (let i = 0; i < frame.length; i += 1) sum += frame[i] * frame[i];
+          const rms = Math.sqrt(sum / frame.length);
+          const now = Date.now();
+          if (rms > Math.max(0.01, this.noiseFloor * 2.6)) {
+            this.lastLoudAt = now;
+          } else if (rms < this.noiseFloor * 1.6) {
+            // Track the room: phones in a pocket are not the same as a quiet desk.
+            this.noiseFloor = this.noiseFloor * 0.97 + rms * 0.03;
+          }
+        }, 100);
+      } catch {
+        /* no energy gate available — transcript stability alone will do */
+      }
+    })();
+  }
+
+  private stopMonitor() {
+    if (this.micTimer != null) window.clearInterval(this.micTimer);
+    this.micTimer = null;
+    try {
+      this.micStream?.getTracks().forEach((track) => track.stop());
+    } catch {
+      /* noop */
+    }
+    this.micStream = null;
+    try {
+      void this.micCtx?.close?.();
+    } catch {
+      /* noop */
+    }
+    this.micCtx = null;
+    this.lastLoudAt = 0;
+    this.noiseFloor = 0.006;
+  }
+
+  private startEndpoint() {
+    if (this.endpointTimer != null) return;
+    this.endpointTimer = window.setInterval(() => this.checkEndpoint(), 150);
+  }
+
+  private stopEndpoint() {
+    if (this.endpointTimer != null) window.clearInterval(this.endpointTimer);
+    this.endpointTimer = null;
+  }
+
+  private noteLive(text: string) {
+    if (!text) return;
+    if (!this.liveText) this.liveSince = Date.now();
+    this.liveText = text;
+    this.lastResultAt = Date.now();
+    this.startEndpoint();
+  }
+
+  private checkEndpoint() {
+    if (!this.liveText.trim()) return;
+    const now = Date.now();
+    const gated = this.micTimer != null && this.lastLoudAt > 0;
+    const done = shouldCommit({
+      stable: now - this.lastResultAt,
+      quiet: this.lastLoudAt ? now - this.lastLoudAt : Number.POSITIVE_INFINITY,
+      gated,
+      waited: now - this.liveSince,
+    });
+    if (done) this.commitLive();
+  }
+
+  /** Submit what has been heard so far — the "Send" button while listening. */
+  sendNow(): boolean {
+    if (!this.liveText.trim()) return false;
+    this.commitLive();
+    return true;
   }
 
   private commitLive() {
-    if (this.commitTimer) window.clearTimeout(this.commitTimer);
-    this.commitTimer = null;
+    this.stopEndpoint();
     const text = this.liveText.trim();
     this.liveText = '';
+    this.finals = '';
     if (!text) return;
 
     if (this.mode === 'dictate') {
@@ -162,49 +271,40 @@ export class VoiceLink {
     this.cycle();
   }
 
-  private handleTranscript(finalText: string, interim: string) {
-    this.handlers.onInterim?.(interim || finalText);
+  private handleTranscript(finalSegment: string, interim: string) {
+    const merged = mergeTranscript(this.finals, finalSegment, interim);
+    this.finals = merged.finals;
+    const combined = merged.text;
+    this.handlers.onInterim?.(combined);
 
     if (this.mode === 'dictate') {
-      const spoken = (finalText || interim || '').trim();
-      if (!spoken) return;
-      this.liveText = spoken;
-      // A final result is authoritative; otherwise commit on silence.
-      if (finalText.trim()) this.commitLive();
-      else this.scheduleCommit(1500);
+      if (combined) this.noteLive(combined);
       return;
     }
 
-    if (this.mode !== 'wake') return;
+    if (this.mode !== 'wake' || !combined) return;
 
     const keyword = this.keyword;
-    const finalClean = clean(finalText);
-    const interimClean = clean(interim);
+    const spoken = clean(combined);
     const watching = Date.now() < this.awaitingCommandUntil;
 
     // Keyword spotted in the live transcript — arm and give the user the cue
     // immediately (this is what makes the wake word feel instant). A 3 s
     // cooldown stops one utterance from firing the cue twice.
-    if (!watching && this.wakeIndex(interimClean) >= 0 && Date.now() - this.lastWakeAt > 3000) {
+    if (!watching && this.wakeIndex(spoken) >= 0 && Date.now() - this.lastWakeAt > 3000) {
       this.lastWakeAt = Date.now();
       this.awaitingCommandUntil = Date.now() + 12_000;
       this.handlers.onWake?.();
     }
 
     const armed = Date.now() < this.awaitingCommandUntil;
-    const spoken = finalClean || interimClean;
-    if (!spoken) return;
-
     const index = this.wakeIndex(spoken);
     if (!armed && index < 0) return;
 
     // Strip the wake word (and anything before it) from the command.
     const command = (index >= 0 ? spoken.slice(index + keyword.length) : spoken).trim();
     if (command.length < 2) return; // wake word only — keep waiting
-
-    this.liveText = command;
-    if (finalClean) this.commitLive();
-    else this.scheduleCommit(1800);
+    this.noteLive(command);
   }
 
   /** Restart the recogniser so a transcript can't fire twice. */
@@ -218,6 +318,7 @@ export class VoiceLink {
 
   private ensureStarted() {
     if (!this.rec) this.rec = this.build();
+    this.startMonitor();
     if (!this.rec || this.starting) return;
     try {
       this.lastEmitted = '';
@@ -233,6 +334,8 @@ export class VoiceLink {
     this.keyword = clean(keyword) || 'honey';
     this.manualStop = false;
     this.mode = 'wake';
+    this.finals = '';
+    this.liveText = '';
     this.awaitingCommandUntil = 0;
     this.ensureStarted();
     this.handlers.onListeningChange?.(true);
@@ -244,6 +347,8 @@ export class VoiceLink {
     this.manualStop = false;
     this.mode = 'dictate';
     this.lastEmitted = '';
+    this.finals = '';
+    this.liveText = '';
     this.ensureStarted();
     this.handlers.onListeningChange?.(true);
     if (this.dictationTimer) window.clearTimeout(this.dictationTimer);
@@ -254,9 +359,10 @@ export class VoiceLink {
   stopDictation() {
     if (this.dictationTimer) window.clearTimeout(this.dictationTimer);
     this.dictationTimer = null;
-    if (this.commitTimer) window.clearTimeout(this.commitTimer);
-    this.commitTimer = null;
+    this.stopEndpoint();
+    this.stopMonitor();
     this.liveText = '';
+    this.finals = '';
     this.mode = 'off';
     this.awaitingCommandUntil = 0;
     this.manualStop = true;
@@ -273,9 +379,10 @@ export class VoiceLink {
     this.mode = 'off';
     this.manualStop = true;
     if (this.restartTimer) window.clearTimeout(this.restartTimer);
-    if (this.commitTimer) window.clearTimeout(this.commitTimer);
-    this.commitTimer = null;
+    this.stopEndpoint();
+    this.stopMonitor();
     this.liveText = '';
+    this.finals = '';
     try {
       this.rec?.stop();
     } catch {
@@ -293,6 +400,8 @@ export class VoiceLink {
   private hardStop() {
     this.mode = 'off';
     this.manualStop = true;
+    this.stopEndpoint();
+    this.stopMonitor();
     if (this.restartTimer) window.clearTimeout(this.restartTimer);
     this.handlers.onListeningChange?.(false);
   }

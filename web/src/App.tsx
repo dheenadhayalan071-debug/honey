@@ -921,13 +921,17 @@ export default function App() {
     addToast('Conversation cleared');
   }, [addToast, config?.sync]);
 
-  const hint = settings.wakeEnabled
-    ? busy
-      ? 'Hold tight'
-      : `Say “${wakeWord}” or tap the reactor`
-    : voiceReady
-      ? 'Tap the reactor to speak'
-      : 'Type your command';
+  const hint = busy
+    ? 'Hold tight'
+    : hud === 'listening'
+      ? 'Pause to send · or tap send'
+      : settings.conversation && voiceReady
+        ? 'Talk, pause, and it answers out loud'
+        : settings.wakeEnabled
+          ? `Say “${wakeWord}” or tap the reactor`
+          : voiceReady
+            ? 'Tap the reactor to speak'
+            : 'Type your command';
 
   const brainChoice = settings.brain.provider;
   const linked =
@@ -1079,6 +1083,11 @@ export default function App() {
         ttsEnabled={settings.ttsEnabled}
         onToggleTts={() => setSettings((prev) => ({ ...prev, ttsEnabled: !prev.ttsEnabled }))}
         hint={hint}
+        onSendNow={() => {
+          const link = voiceRef.current;
+          if (!link || link.activeMode !== 'dictate') return;
+          if (!link.sendNow()) link.stopDictation();
+        }}
       />
 
       <Deck
